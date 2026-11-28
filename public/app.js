@@ -634,12 +634,6 @@ import * as TK from './tasks.js';
     </section>`;
   }
 
-  // Today's event detail: countdown and place.
-  function eventMeta(e, now) {
-    if (e.all_day) return placeLines('', e);
-    return placeLines(Date.parse(e.start_at) > now.getTime() ? `in ${untilText(e.start_at)}` : '', e);
-  }
-
   // ---------- weather ----------
   function weatherIcon(text = '') {
     const t = text.toLowerCase();
@@ -959,25 +953,6 @@ import * as TK from './tasks.js';
   }
 
   // ---------- habits (tasks of kind "habit") ----------
-  function viewHabits() {
-    const today = todayYmd();
-    const habits = myHabits().filter((t) => TK.isDueOn(t, today));
-    if (!habits.length) return '';
-    const doneNow = (t) => { const o = taskOcc(t); return !!(o && !o.future && o.log && o.log.status !== 'skipped'); };
-    const left = habits.filter((t) => !doneNow(t)).length;
-    return `<section aria-label="Habits">
-      ${head(`Habits <span class="n">${left ? `${left} to go` : 'all done ✓'}</span>`, { key: 'habits', add: 'edit-habits', addLabel: 'Edit habits' })}
-      ${isCol('habits') ? '' : `<div class="habits">${habits.map((t) => {
-        const on = doneNow(t);
-        const s = streakOf(t).current;
-        return `<button type="button" class="habit${on ? ' on' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}" aria-label="${esc(t.title)}${s ? `, ${s} in a row` : ''}. Press and hold for details">
-          <span class="hcheck" aria-hidden="true">${on ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>' : ''}</span>
-          <span class="hname">${esc(t.title)}</span>${s ? `<span class="hstreak">${s} 🔥</span>` : ''}
-        </button>`;
-      }).join('')}</div>`}
-    </section>`;
-  }
-
   function openHabits() {
     const rows = myHabits().map((t) => { const s = streakOf(t);
       return `<li class="row"><button type="button" class="row-main" data-hopen="${t.id}"><div class="t">${esc(t.title)}</div><div class="meta">${esc(TK.describeRepeat(t))}${t.nag ? ` · ${esc(TK.describeNag(t))}` : ''} · best ${s.best}</div></button>${flame(s.current)}</li>`; }).join('');
@@ -994,8 +969,6 @@ import * as TK from './tasks.js';
     showSheet();
   }
 
-
-
   // ---------- meals ----------
   const MEAL_KINDS = { cook: 'Cooking', out: 'Eating out', leftovers: 'Leftovers', skip: 'No dinner needed' };
   const mealFor = (date) => (data.meals || []).find((x) => x.date === date) || null;
@@ -1010,21 +983,6 @@ import * as TK from './tasks.js';
     return Array.from({ length: 7 }, (_, i) => { const d = new Date(s0); d.setDate(d.getDate() + i); return d; }); };
   const nightsLeftThisWeek = () => mealWeekDays(0).map(ymd).filter((d) => d >= todayYmd() && !mealFor(d)).length;
   const mealIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v8a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1.5-3 4-3 7s1 4 3 4"/></svg>';
-
-  function viewDinnerCard() {
-    const date = todayYmd();
-    const ml = mealFor(date);
-    const plans = eveningPlans(date);
-    const unplanned = nightsLeftThisWeek();
-    return `<div class="dinner">
-      <button type="button" class="dinner-main" data-act="meal-open" data-date="${date}">
-        <span class="dicon">${mealIcon}</span>
-        <span style="min-width:0;flex:1"><span class="label">Dinner tonight</span>
-          <strong>${ml ? esc(mealLine(ml)) : plans.length ? `Plans: ${esc(plans[0].title)}` : 'Not planned yet'}</strong></span>
-      </button>
-      <a class="dinner-week" href="#meals">${unplanned ? `${plural(unplanned, 'night')} to plan` : 'Week planned ✓'} ›</a>
-    </div>`;
-  }
 
   function viewMeals() {
     const days = mealWeekDays(ui.mealWeek);
@@ -1150,13 +1108,6 @@ import * as TK from './tasks.js';
       ${due}${icon}<button type="button" class="row-main" data-act="home-open" data-id="${t.id}">${title}</button>
       <button type="button" class="check" data-act="home-done" data-id="${t.id}" aria-label="Done today: ${esc(t.name)}"></button>
     </div></li>`;
-  }
-
-  function viewHomeToday() {
-    const rows = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k <= 6).sort((a, b) => a.i.k - b.i.k);
-    if (!rows.length) return '';
-    return `<section>${head(`Home this week <span class="n">${rows.length}</span>`, { key: 'home', add: 'home-new', addLabel: 'Add a home task' })}${isCol('home') ? '' : `${listCard(rows.slice(0, 5).map((x) => homeRow(x.t, x.i)))}
-      ${rows.length > 5 ? `<a class="link" href="#home">${rows.length - 5} more in Home ›</a>` : ''}`}</section>`;
   }
 
   function viewHome() {
@@ -1391,17 +1342,6 @@ import * as TK from './tasks.js';
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ROOM_ICONS[k]}</svg>`;
   }
 
-  // Home task: a calm summary first (status, one big Done button); history,
-  // other dates and editing are one tap away.
-  function homeRemindText(t) {
-    const r = t.remind || 'none';
-    if (r === 'none') return '';
-    const who = (data.users || []).length > 1 ? (t.remind_to === 0 ? ' · both of you' : t.remind_to && data.me && t.remind_to !== data.me.id ? ` · ${personName(t.remind_to)}` : '') : '';
-    const at = fmtSlot(t.remind_time || '09:00');
-    const txt = { hourly: 'Hourly once due', daily: `Daily at ${at}`, weekly: `${['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][t.remind_dow ?? 1]} at ${at}`, monthly: `The ${ORDINAL(t.remind_dom || 1)} at ${at}` }[r];
-    return txt + who;
-  }
-
   // Home streak: consecutive "Done" entries, newest first, until a skip.
   function homeStreak(id) {
     const logs = (data.home_log || []).filter((l) => l.task_id === id).sort((a, z) => z.date.localeCompare(a.date));
@@ -1571,23 +1511,6 @@ import * as TK from './tasks.js';
     showSheet();
   }
 
-  // ---------- evening wrap-up ----------
-  function viewWrap(open, eod) {
-    const now = new Date();
-    if (now.getHours() < 18) return '';
-    const left = open.filter((i) => i.due_at && new Date(i.due_at) < eod && !(i.snooze_until && Date.parse(i.snooze_until) > Date.now()));
-    const sod = startOfDay(now);
-    const doneToday = data.items.filter((i) => i.status === 'done' && i.done_at && new Date(i.done_at) >= sod).length;
-    if (!left.length) return doneToday ? `<div class="allclear">Wrapped up: ${plural(doneToday, 'thing')} done today, nothing left over.</div>` : '';
-    return `<section class="wrapup" aria-label="Wrap up today">
-      <span class="label">Wrap up today</span>
-      <strong class="wt">${doneToday ? `${plural(doneToday, 'thing')} done · ` : ''}${left.length} left over</strong>
-      <ul class="wlist">${left.slice(0, 5).map((i) => `<li>${esc(i.title)}</li>`).join('')}${left.length > 5 ? `<li>+${left.length - 5} more</li>` : ''}</ul>
-      <div class="btns2"><button type="button" class="btn dark" data-act="wrap-move" data-ids="${left.map((i) => i.id).join(',')}">Move all to tomorrow</button>
-      <button type="button" class="btn" data-act="wrap-review">Review</button></div>
-    </section>`;
-  }
-
   // ---------- medications ----------
   const todayYmd = () => ymd(startOfDay());
   const slotDate = (slot) => { const [h, mi] = slot.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); return d; };
@@ -1597,24 +1520,6 @@ import * as TK from './tasks.js';
     const out = [];
     for (const m of data.meds || []) for (const slot of slotsOn(m, date)) out.push({ med: m, slot, at: slotDate(slot), log: logs.get(`${m.id}|${slot}`) || null });
     return out.sort((a, b) => a.at - b.at);
-  }
-
-  function viewMeds() {
-    const slots = medSlotsToday();
-    if (!slots.length) return '';
-    const now = Date.now();
-    const left = slots.filter((x) => !x.log).length;
-    return `<section aria-label="Medications">${head(`Medications <span class="n">${left ? `${left} to take` : 'all taken ✓'}</span>`, { key: 'meds', add: 'med-new', addLabel: 'Add a medication' })}
-      ${isCol('meds') ? '' : `<div class="card"><ul class="list">${slots.map((x) => {
-        const late = !x.log && x.at.getTime() <= now;
-        const state = x.log ? (x.log.status === 'taken' ? `<span class="ok">Taken at ${esc(fmtTime(x.log.taken_at))}</span>` : 'Skipped today')
-          : late ? '<span class="late">Due now</span>' : `Scheduled ${esc(fmtTime(x.at.toISOString()))}`;
-        return `<li class="row"><span class="when">${esc(fmtShortTime(x.at.toISOString()))}</span>
-          <button type="button" class="row-main" data-act="med-open" data-id="${x.med.id}"><div class="t">${esc(x.med.name)}${x.med.dose ? ` · ${esc(x.med.dose)}` : ''}</div><div class="meta">${state}</div></button>
-          ${x.log ? `<button type="button" class="pbtn" data-act="med-undo" data-id="${x.med.id}" data-slot="${x.slot}">Undo</button>`
-            : `<button type="button" class="pbtn${late ? ' take' : ''}" data-act="med-take" data-id="${x.med.id}" data-slot="${x.slot}">Take</button>`}
-        </li>`;
-      }).join('')}</ul></div>`}</section>`;
   }
 
   // Log a dose: today's by default, or an earlier day's (a dose taken late at night and logged the next day)
@@ -2212,15 +2117,6 @@ import * as TK from './tasks.js';
         : '<div class="allclear">Add a Chase, Amex, Capital One or Bilt balance to see where it can go.</div>'}
       <p class="hint">${mode === 'all' ? 'Together combines Chase and Capital One points into one account first; Amex and Bilt stay with whoever earned them. ' : ''}Values are conservative, about what a typical redemption gets. Partners as of ${esc((ctx.config.transfers || {}).asOf || '')}.</p></section>`;
     return h;
-  }
-
-  // Credits ending soon, for Today (your own cards only)
-  function rwTodayRows(maxDays, minDays = 0) {
-    if (!data.rewards || !data.me) return [];
-    const ctx = rwCtx();
-    return RW.openCredits(ctx, ctx.cards.filter((c) => c.owner === data.me.id))
-      .filter((x) => x.dated && x.days <= maxDays && x.days > minDays).sort((a, z) => a.days - z.days || z.left - a.left)
-      .map((x) => rwCredRow(x));
   }
 
   // ----- Rewards sheets -----

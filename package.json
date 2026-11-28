@@ -5,7 +5,8 @@
     "db:local": "wrangler d1 execute life-dashboard --local --file=schema.sql",
     "db:remote": "wrangler d1 execute life-dashboard --remote --file=schema.sql",
     "dev": "wrangler dev --test-scheduled",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node --test"
   },
   "devDependencies": {
     "wrangler": "^4.20.0"

@@ -558,7 +558,7 @@ h2 .n { color: var(--muted); font-weight: 600; font-size: 15px; margin-left: 4px
   flex: none; width: 24px; height: 24px; border-radius: 8px; border: 2px solid var(--edge);
   background: transparent; padding: 0; position: relative;
 }
-.check::after { content: ""; position: absolute; inset: -10px; }
+.check::after { content: ""; position: absolute; inset: -12px; } /* 44px tap target, Apple's minimum */
 .check.done { background: var(--ok); border-color: var(--ok); }
 .check.done::before { content: ""; position: absolute; left: 6px; top: 2px; width: 6px; height: 11px; border: solid var(--card); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
 .nagdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
