@@ -447,7 +447,7 @@ import * as TK from './tasks.js';
     const trow = ({ when = '', icon, cls = '', title, meta = '', open, done, dismiss, late = false, later, fest = null }) => {
       const swipe = done || later;
       return `<li class="row trow${late ? ' late-row' : ''}${swipe ? ' sw' : ''}"${swipe ? ` data-swipe="row" data-kind="trow" data-later="${esc(later ? later.label : 'Later')}"` : ''}><div class="row-inner">
-      ${late ? '<span class="evmark tile late-tile" aria-hidden="true">Late</span>' : fest ? festTile(fest) : when ? timeTile(when, cls) : kindMark(icon, cls)}
+      ${late ? '<span class="late-bar" aria-hidden="true"></span>' : fest ? festTile(fest) : when ? timeTile(when, cls) : kindMark(icon, cls)}
       <button type="button" class="row-main" ${open}><div class="t t2">${title}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</button>
       ${done ? `<button type="button" class="check tcheck" ${done.attrs} aria-label="${esc(done.label)}"></button>` : ''}
       ${dismiss ? `<button type="button" class="tx" ${dismiss} aria-label="Hide for today">×</button>` : ''}
@@ -579,8 +579,8 @@ import * as TK from './tasks.js';
       <div class="week" role="list" aria-label="Next 7 days">${days}</div>
       ${viewSetup()}
       <section aria-label="Today">${head(`Today <span class="n">${todayRows.length || ''}</span>`, { key: 'rest' })}
-        ${!isCol('rest') && overdue.length ? `<button type="button" class="link tmove" data-act="late-tomorrow" data-ids="${overdue.map((i) => i.id).join(',')}">Move ${overdue.length === 1 ? 'the late task' : `all ${overdue.length} late tasks`} to tomorrow</button>` : ''}
-        ${isCol('rest') ? '' : todayRows.length ? listCard(todayRows, { keepWhen: true }) : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
+        ${isCol('rest') || !lateRows.length ? '' : `<div class="late-box"><h3>${lateRows.length} late</h3>${listCard(lateRows, { keepWhen: true })}</div>`}
+        ${isCol('rest') ? '' : todayRows.length > lateRows.length ? listCard(todayRows.slice(lateRows.length), { keepWhen: true }) : lateRows.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
         ${isCol('upcoming') ? '' : weekDays.length ? weekDays.map((x) => `<div class="tday"><button type="button" class="tday-h" data-act="day" data-date="${x.D}">${esc(x.d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</button>${listCard(x.rows, { keepWhen: true })}</div>`).join('') : '<div class="allclear">Nothing else this week.</div>'}</section>
       ${catchUp}
@@ -655,13 +655,12 @@ import * as TK from './tasks.js';
     if (!weather.configured) return `<a class="link" href="#settings" style="padding:0;margin-top:-10px">+ Add your weather</a>`;
     if (weather.error || !weather.now) return '';
     const day = weather.periods.find((x) => x.day), night = weather.periods.find((x) => !x.day);
-    const morning = new Date().getHours() < 12;
     const rain = (day && day.rain) || weather.now.rain;
-    return `<a class="weather${morning ? ' big' : ''}" href="weather://" aria-label="Weather. Open the Weather app">
+    return `<a class="weather" href="weather://" aria-label="Weather. Open the Weather app">
       <span class="wicon" aria-hidden="true">${weatherIcon(weather.now.text)}</span>
       <span class="wnow">${esc(weather.now.temp)}°</span>
-      <span class="wtext"><strong>${esc(weather.now.text)}</strong>
-        <span>${[day ? `High ${esc(day.temp)}°` : '', night ? `Low ${esc(night.temp)}°` : '', rain ? `${esc(rain)}% rain` : ''].filter(Boolean).join(' · ')}</span></span>
+      <strong class="wcond">${esc(weather.now.text)}</strong>
+      <span class="wrange">${[day && night ? `${esc(day.temp)}°/${esc(night.temp)}°` : day ? `High ${esc(day.temp)}°` : night ? `Low ${esc(night.temp)}°` : '', rain ? `${esc(rain)}% rain` : ''].filter(Boolean).join(' · ')}</span>
     </a>`;
   }
 
