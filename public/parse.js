@@ -7,9 +7,7 @@ const DAY = 86400000;
 const AREA_WORDS = {
   hoa: /\b(hoa|board|pool|landscap\w*|dues|bylaws?|association|amenit\w*|clubhouse)\b/i,
   travel: /\b(flights?|hotels?|trip|airbnb|passport|travel|wayfare|vacation|rental car|book(ing)?)\b/i,
-  home: /\b(hvac|filters?|gutters?|lawn|smoke detectors?|plumb\w*|repair|furnace|water heater|dishwasher|roof|yard|garage|clean)\b/i,
   work: /\b(work|client|office|boss|deck|slides|1:1)\b/i,
-  people: /\b(birthday|gift|call|text|catch up|mom|dad)\b/i,
 };
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -85,7 +83,6 @@ export function parseCapture(raw, people = [], now = new Date()) {
 
   // What kind
   for (const [area, re] of Object.entries(AREA_WORDS)) if (re.test(raw)) { out.area = area; break; }
-  if (!out.area && out.person) out.area = 'people';
   if (/^\s*(note|idea)s?:/i.test(raw)) { out.kind = 'note'; strip(/^\s*(note|idea)s?:/i); }
 
   strip(/^\s*(remind me to|remind me|todo:?|to do:?)\s+/i);
