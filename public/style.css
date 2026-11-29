@@ -1207,7 +1207,7 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 
 /* Kitchen display (#display) for the HomeView hub: square screen, shared items, sized to fit without scrolling */
 .display-mode .wrap { max-width: none; padding: 0; }
-.dsp { --u: min(1vw, 1vh); display: grid; grid-template-columns: 1fr 1.1fr; gap: calc(var(--u) * 5); height: 100vh; height: 100dvh; box-sizing: border-box; padding: calc(var(--u) * 5); background: var(--card); overflow: hidden; font-size: calc(var(--u) * 3); }
+.dsp { --u: min(1vw, 1vh); display: grid; grid-template-columns: 1fr 1.1fr; gap: calc(var(--u) * 5); height: 100vh; height: 100dvh; box-sizing: border-box; padding: calc(var(--u) * 4 + env(safe-area-inset-top)) calc(var(--u) * 7) calc(var(--u) * 11 + env(safe-area-inset-bottom)); background: var(--card); overflow: hidden; font-size: calc(var(--u) * 2.7); } /* extra side/bottom room: the hub's screen has big rounded corners */
 .dsp-l, .dsp-r { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dsp-top { display: flex; flex-direction: column; gap: 0.3em; color: var(--muted); font-size: 1.1em; }
 .dsp-w { display: inline-flex; align-items: center; gap: 0.35em; }
