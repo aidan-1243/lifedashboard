@@ -50,11 +50,22 @@ import * as TK from './tasks.js';
     sheet.querySelectorAll('.sheet-x, [data-sheet="close"]').forEach((b) => { if (!b.onclick) b.onclick = () => sheet.close(); });
     sheet.dataset.dirty = '';
     lockPage();
+    keepTabsVisible();
     if (!sheet.open) sheet.showModal();
     // Don't pop the keyboard: focus the sheet itself, not its first text box.
     if (document.activeElement && document.activeElement !== sheet) document.activeElement.blur();
     sheet.focus({ preventScroll: true });
     sheet.scrollTop = 0;
+  }
+  // Sheets stop above the tab bar and leave it undimmed; tapping a tab closes the sheet and goes there.
+  // (::backdrop can't read CSS variables everywhere, so the measured height goes into a small style tag.)
+  const tabStyle = document.head.appendChild(document.createElement('style'));
+  let navH = 0;
+  function keepTabsVisible() {
+    const nav = document.getElementById('nav');
+    navH = nav && nav.offsetParent ? Math.round(window.innerHeight - nav.getBoundingClientRect().top) : 0;
+    tabStyle.textContent = navH ? `.sheet { margin-bottom: ${navH}px; max-height: calc(92dvh - ${navH}px); }
+      .sheet::backdrop { background: linear-gradient(to bottom, rgba(30, 20, 10, .4) calc(100% - ${navH}px), transparent 0); }` : '';
   }
   // While a sheet is open the page behind it stays put: pin the body where it is, put it back on close.
   let lockedY = null;
@@ -85,7 +96,9 @@ import * as TK from './tasks.js';
     if (e.target === sheet) {
       const r = sheet.getBoundingClientRect();
       const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside && okToClose()) sheet.close();
+      const tab = navH && e.clientY >= window.innerHeight - navH
+        ? [...document.querySelectorAll('#nav a')].find((a) => { const t = a.getBoundingClientRect(); return e.clientX >= t.left && e.clientX <= t.right; }) : null;
+      if (!inside && okToClose()) { sheet.close(); if (tab) location.hash = tab.getAttribute('href'); }
     }
   }, true);
   // Escape key

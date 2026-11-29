@@ -695,7 +695,8 @@ h2 .n { color: var(--muted); font-weight: 600; font-size: 15px; margin-left: 4px
 .pal[aria-checked="true"] { border-color: var(--fg); }
 .pal-sw { display: flex; gap: 4px; }
 .pal-sw i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
-.nav { display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom); }
+.nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-items: center; padding-bottom: env(safe-area-inset-bottom); } /* equal columns for however many tabs */
+.nav a { width: 100%; }
 .nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 10px; font-size: 11px; font-weight: 600; color: var(--faint); text-decoration: none; }
 .nav a[aria-current="page"] { color: var(--fg); }
 .nav svg { width: 23px; height: 23px; }
