@@ -1138,7 +1138,6 @@ async function pushWeb(env, subs, { title, message, priority = 3, click, tag }) 
 
 // ---------- cron: nags + morning briefing ----------
 
-const AREA_LABEL = { hoa: 'HOA', travel: 'Travel', people: 'People', home: 'Home', work: 'Work' };
 
 // Runs for each person (or just `only`, when someone taps "Send briefing now").
 async function runCron(env, { force = false, only = null } = {}) {
@@ -1257,7 +1256,7 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
       to: uid,
       tag: `item-${item.id}`,
       title: item.title,
-      message: [AREA_LABEL[item.area], isBooking ? 'from Wayfare' : null, whenText(item)].filter(Boolean).join(' · ') + repeating,
+      message: [isBooking ? 'from Wayfare' : null, whenText(item)].filter(Boolean).join(' · ') + repeating,
       priority: item.nag === 'once' ? 3 : 4,
     });
     if (ok) await markSent([item]);

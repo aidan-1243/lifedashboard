@@ -9,7 +9,6 @@ import * as TK from './tasks.js';
 (() => {
   'use strict';
 
-  const AREAS = { hoa: 'HOA', travel: 'Travel', people: 'People', home: 'Home', work: 'Work' };
   const NAGS = { none: 'No reminder', once: 'Remind once', daily: 'Daily till done', hourly: 'Hourly till done', '15m': 'Every 15 min till done' };
   const NAG_SHORT = { daily: 'daily', hourly: 'hourly', weekly: 'weekly' };
   const REPEATS = (n) => ({ 1: 'every day', 7: 'every week', 14: 'every 2 weeks', 30: 'every month', 90: 'every 3 months', 365: 'every year' }[n] || `every ${n} days`);
@@ -108,7 +107,6 @@ import * as TK from './tasks.js';
     return n < 0 ? 'Late' : n === 0 ? 'Today' : n === 1 ? 'Tmrw' : n < 7 ? weekday(day) : day.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
   const daysBetween = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / DAY);
-  const areaClass = (a) => (a && AREAS[a] ? `a-${a}` : '');
   const initials = (name) => (name || '?').split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   const hasTime = (iso) => { const d = new Date(iso); return !(d.getHours() === 9 && d.getMinutes() === 0); };
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -210,7 +208,6 @@ import * as TK from './tasks.js';
 
   function parsedTags(p) {
     const t = [];
-    if (p.area) t.push(`<span class="tag ${areaClass(p.area)}"><span class="adot"></span><strong>${AREAS[p.area]}</strong></span>`);
     if (p.due) t.push(`<span class="tag"><strong>${esc(relDue(p.due.toISOString()))}</strong></span>`);
     if (p.person) t.push(`<span class="tag">with <strong>${esc(p.person.name)}</strong></span>`);
     if (p.repeat) t.push(`<span class="tag">repeats <strong>${REPEATS(p.repeat)}</strong></span>`);
@@ -221,7 +218,6 @@ import * as TK from './tasks.js';
 
   // ---------- pieces ----------
 
-  const areaLabel = (a) => (a && AREAS[a] ? `<span class="${areaClass(a)}"><span class="adot"></span>${AREAS[a]}</span>` : '');
 
   // ---------- Life's own notifications (Web Push) ----------
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -284,7 +280,6 @@ import * as TK from './tasks.js';
   function itemMeta(it, { skipDue = false } = {}) {
     const now = Date.now();
     const parts = [];
-    if (it.area) parts.push(areaLabel(it.area));
     if (it.due_at && !skipDue) {
       const late = Date.parse(it.due_at) < now && it.status === 'open';
       parts.push(late ? `<span class="late">${esc(relDue(it.due_at))}</span>` : esc(relDue(it.due_at)));
@@ -525,7 +520,7 @@ import * as TK from './tasks.js';
         meta: slots.length > 1 ? `Missed ${slots.length} doses · yesterday` : `Not logged · yesterday ${esc(fmtSlot(slots[0]))}`, open: `data-act="med-open" data-id="${m.id}" data-date="${yday}" data-slot="${slots[0]}"`,
         done: { attrs: `data-act="med-take" data-id="${m.id}" data-slot="${slots.join(',')}" data-date="${yday}"`, label: `Took it yesterday: ${m.name}` },
         later: { attrs: `data-act="med-skip" data-id="${m.id}" data-slot="${slots.join(',')}" data-date="${yday}"`, label: 'Missed it' } }) })),
-      ...overdue.map((i) => { const [ic, cl] = itemIcon(i); return { days: Math.max(0, (+sod - Date.parse(i.due_at)) / DAY), html: trow({ late: true, icon: ic, cls: cl, title: esc(i.title), meta: `${esc(overdueText(i.due_at))}${isNagging(i) ? ` · ${{ hourly: 'hourly', daily: 'daily', weekly: 'weekly' }[i.nag]}` : ''}${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
+      ...overdue.map((i) => { const [ic, cl] = itemIcon(i); return { days: Math.max(0, (+sod - Date.parse(i.due_at)) / DAY), html: trow({ late: true, icon: ic, cls: cl, title: esc(i.title), meta: `${esc(overdueText(i.due_at))}${isNagging(i) ? ` · ${{ hourly: 'hourly', daily: 'daily', weekly: 'weekly' }[i.nag]}` : ''}`,
         open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `${i.source === 'wayfare' ? 'Booked' : 'Done'}: ${i.title}` },
         later: { attrs: `data-act="item-tomorrow" data-id="${i.id}" data-to="${tomorrowAt(i.due_at)}"`, label: 'Tomorrow' } }) }; }),
       ...homeTasks.filter((x) => x.i.k < 0).map(({ t, i }) => ({ days: -i.k, html: trow({ late: true, icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${-i.k} day${i.k === -1 ? '' : 's'} late`,
@@ -544,7 +539,7 @@ import * as TK from './tasks.js';
       return `<button type="button" class="habit${on ? ' on' : pastCutoff(taskById(x.med.id)) ? ' past' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
     const chips = [...medChips, ...habitChips].filter((c) => !c.includes('habit past')); // past their "Until" time: hidden (still in Lists)
     const doneChips = chips.filter((c) => c.includes('habit on')).length;
-    const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
+    const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3`,
       open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` } }));
     const todayEntries = entriesFor(ymd(sod), true);
     const todayRows = [...lateRows, ...top3, ...todayEntries.map((x) => x.html)];
@@ -803,8 +798,7 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-in"><span>Name</span><input name="title" value="${esc(t.title || '')}" required maxlength="120" placeholder="${{ habit: 'Workout', med: 'Vitamin D' }[t.kind] || 'Call the plumber'}"></label>
         ${t.kind === 'med' ? `<label class="tk-row tk-in"><span>Dose</span><input name="dose" value="${esc(details.dose || '')}" maxlength="60" placeholder="10 mg"></label>` : ''}
         <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(details.notes || '')}" maxlength="${t.kind === 'task' ? 2000 : 300}" placeholder="Optional"></label>
-        ${t.kind === 'task' ? `<label class="tk-row"><span>Area</span><select name="area">${opt([['', 'None'], ...Object.entries(AREAS)], details.area || '')}</select></label>
-        ${data.people.length ? `<label class="tk-row"><span>Person</span><select name="person_id">${opt([['', 'None'], ...data.people.slice(0, 2000).map((p) => [p.id, p.name])], details.person_id || '')}</select></label>` : ''}
+        ${t.kind === 'task' ? `${data.people.length ? `<label class="tk-row"><span>Person</span><select name="person_id">${opt([['', 'None'], ...data.people.slice(0, 2000).map((p) => [p.id, p.name])], details.person_id || '')}</select></label>` : ''}
         ${(data.trips || []).length || details.trip_id ? `<label class="tk-row"><span>Trip</span><select name="trip_id">${opt([['', 'None'], ...(data.trips || []).map((tr) => [tr.id, tr.name])], details.trip_id || '')}</select></label>` : ''}
         ${sw('top3', !!details.top3, 'Top 3 today')}` : ''}
       </div>
@@ -925,7 +919,7 @@ import * as TK from './tasks.js';
       const hasDate = !!form.has_date.checked, repeat = hasDate ? f.get('repeat') : 'never';
       if (t.kind === 'med' && (!hasDate || (repeat !== 'custom' && !form.has_time.checked))) { toast('Medications need a date and a time'); return; }
       const body = { kind: t.kind, title: f.get('title').trim(), details: { ...details, notes: f.get('notes').trim() || undefined, ...(f.has('dose') ? { dose: f.get('dose').trim() || undefined } : {}), ...(f.has('nag_until') ? { nag_until: f.get('nag_until') || undefined } : {}),
-        ...(t.kind === 'task' ? { area: f.get('area') || undefined, person_id: +f.get('person_id') || undefined, trip_id: f.has('trip_id') ? +f.get('trip_id') || undefined : details.trip_id, top3: form.top3.checked ? 1 : undefined } : {}) },
+        ...(t.kind === 'task' ? { person_id: +f.get('person_id') || undefined, trip_id: f.has('trip_id') ? +f.get('trip_id') || undefined : details.trip_id, top3: form.top3.checked ? 1 : undefined } : {}) },
         date: hasDate ? f.get('date') : null, time: hasDate && form.has_time.checked && repeat !== 'custom' ? f.get('time') : null, repeat, custom: null,
         nag: form.nag.checked ? 1 : 0, nag_mode: f.get('nag_mode'), nag_time: f.get('nag_time'), nag_dow: +f.get('nag_dow') };
       if (f.has('remind_to')) body.remind_to = f.get('remind_to') === '' ? null : +f.get('remind_to');
