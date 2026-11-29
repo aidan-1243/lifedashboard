@@ -175,6 +175,7 @@ import * as TK from './tasks.js';
     // Test copy only: act as another person (the server ignores this anywhere else).
     if (location.hostname === 'localhost') { try { const u = localStorage.getItem('life_dev_user'); if (u) headers['x-dev-user'] = u; } catch (_) { /* ignore */ } }
     if (opts.headers) Object.assign(headers, opts.headers);
+    if (opts.body || (opts.method && opts.method !== 'GET')) headers['x-want-state'] = '1';
     let body = opts.body;
     if (body && typeof body !== 'string') { headers['content-type'] = 'application/json'; body = JSON.stringify(body); }
     const res = await fetch(path, { method: opts.method || (body ? 'POST' : 'GET'), headers, body, redirect: 'manual' });
@@ -188,11 +189,16 @@ import * as TK from './tasks.js';
     if (res.status === 401) { token = ''; needLogin = true; render(); throw new Error('Wrong password'); }
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.error || `Error ${res.status}`);
+    if (out && out._state) { freshState = { data: out._state, at: Date.now() }; delete out._state; }
     return out;
   }
 
+  // State that came back with the last change; refresh() uses it instead of fetching again.
+  let freshState = null;
   async function refresh() {
-    data = await api('/api/state');
+    const fresh = freshState && Date.now() - freshState.at < 5000 ? freshState.data : null;
+    freshState = null;
+    data = fresh || await api('/api/state');
     medsFromTasks();
     itemsFromTasks();
     loaded = true;
@@ -1930,7 +1936,7 @@ import * as TK from './tasks.js';
       </form>
       <form class="setting" id="wrap-form">
         <strong>Evening wrap-up</strong>
-        <p>A nudge at night with what you finished and what's left. From 6pm, Today shows a wrap-up card to move leftovers to tomorrow.</p>
+        <p>A nudge at night with what you finished and what's left.</p>
         <label class="field"><span>Send at</span><select name="wrap_hour"><option value="-1"${s.wrap_hour === '-1' ? ' selected' : ''}>Off</option>${[18, 19, 20, 21, 22].map((h) => `<option value="${h}"${(s.wrap_hour === undefined || s.wrap_hour === '' ? 21 : +s.wrap_hour) === h ? ' selected' : ''}>${new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`).join('')}</select></label>
       </form>
       <h2 class="set-group" id="set-calendar">Calendar & people</h2>
@@ -3301,15 +3307,6 @@ import * as TK from './tasks.js';
         if (el.dataset.date && el.dataset.slot) { const key = TK.occKey(el.dataset.date, el.dataset.slot); openTask(t, { occ: { date: el.dataset.date, time: el.dataset.slot, key, log: taskLog(t).find((l) => l.occ === key) || null, late: true } }); }
         else openTask(t); }
       else if (act === 'med-new') openTask({ kind: 'med', repeat: 'daily', time: '08:00', nag: 1, nag_mode: 'hourly' });
-      else if (act === 'wrap-move') {
-        const ids = el.dataset.ids.split(',').map(Number);
-        const t = startOfDay(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0);
-        const list = ids.map((x) => { const it = data.items.find((i) => i.id === x) || {}; return { id: x, prev: { due_at: it.due_at || null, snooze_until: it.snooze_until || null } }; });
-        await api('/api/wrap/move', { body: { ids, to: t.toISOString() } });
-        const undo = remember(`Moved ${plural(ids.length, 'item')} to tomorrow`, { k: 'items', list });
-        await refresh();
-        toast(`Moved ${plural(ids.length, 'item')} to tomorrow 9am`, undo);
-      } else if (act === 'wrap-review') { location.hash = '#all'; }
       else if (act === 'unhide') { await api('/api/event-prefs', { body: { key: el.dataset.key, ...JSON.parse(el.dataset.keep || '{}'), hidden: null } }); await refresh(); toast('Showing it again'); }
       else if (act === 'locate') {
         if (!navigator.geolocation) { toast('Location is not available in this browser'); return; }

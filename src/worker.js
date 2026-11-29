@@ -33,8 +33,6 @@ async function eventPrefRows(env, uid) {
 async function loadEventPrefs(env, uid = 1) {
   return Object.fromEntries((await eventPrefRows(env, uid)).map((r) => [r.key, r]));
 }
-// Minutes between repeat notifications (a little under the period so the 15-minute cron never skips one).
-
 // Lockout: this many failed passwords (or bad button links) from one IP address
 // within the window blocks that address until the window passes.
 const MAX_FAILURES = 10;
@@ -86,7 +84,17 @@ async function route(req, env, ctx) {
       }
       const uid = await userFor(req, env, who);
       if (!uid) return json({ error: "This sign-in isn't set up in Life yet." }, 403);
-      return await handleApi(req, env, url, ctx, uid);
+      const res = await handleApi(req, env, url, ctx, uid);
+      // The app asks for fresh state with each change, saving a second round trip.
+      if (req.method !== 'GET' && req.headers.get('x-want-state') === '1' && res.ok && (res.headers.get('content-type') || '').includes('json')) {
+        const out = await res.json();
+        if (out && typeof out === 'object' && !Array.isArray(out)) {
+          const state = await (await handleApi(new Request(new URL('/api/state', url)), env, new URL('/api/state', url), ctx, uid)).json();
+          return json({ ...out, _state: state }, res.status);
+        }
+        return json(out, res.status);
+      }
+      return res;
     }
     return env.ASSETS.fetch(req);
   } catch (err) {
@@ -677,8 +685,9 @@ async function handleApi(req, env, url, ctx, uid) {
     const ids = ((body && body.ids) || []).map(Number).filter(Boolean).slice(0, 200);
     const until = Date.parse(body && body.to);
     if (!ids.length || !until) return json({ error: 'ids and to required' }, 400);
-    for (const id of ids) if (await owns(env, 'items', id, uid)) await updateTodo(env, id, { due_at: new Date(until).toISOString(), snooze_until: null }, uid);
-    return json({ ok: true, moved: ids.length });
+    let moved = 0;
+    for (const id of ids) if (await owns(env, 'items', id, uid)) { await updateTodo(env, id, { due_at: new Date(until).toISOString(), snooze_until: null }, uid); moved++; }
+    return json({ ok: true, moved });
   }
 
   // Travel documents (passport, Global Entry...). Each keeps a renewal reminder item.
