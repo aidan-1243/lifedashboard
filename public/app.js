@@ -2424,20 +2424,51 @@ import * as TK from './tasks.js';
 
   function currentView() {
     const h = location.hash.replace('#', '');
-    return ['today', 'all', 'home', 'people', 'rewards', 'settings', 'meals'].includes(h) ? h : 'today';
+    return ['today', 'all', 'home', 'people', 'rewards', 'settings', 'meals', 'display'].includes(h) ? h : 'today';
+  }
+
+
+  // ---------- kitchen display (#display): shared items only, for the HomeView hub ----------
+  function viewDisplay() {
+    const now = new Date(), today = startOfDay(now);
+    const up = data.events.filter((e) => e.shared && !(e.pref && e.pref.hidden) && !e.all_day && new Date(e.start_at) > now && new Date(e.start_at) < new Date(+today + 7 * DAY))[0];
+    const inTxt = (d) => { const m = Math.round((d - now) / 60000); return m < 60 ? `in ${m}m` : m < 1440 ? `in ${Math.floor(m / 60)}h ${m % 60}m` : weekday(d, 'long'); };
+    const trips = (data.trips || []).filter((t) => parseDay(t.end_date || t.start_date) >= today).sort((a, b) => (a.start_date < b.start_date ? -1 : 1)).slice(0, 3);
+    const span = (t) => `${esc(parseDay(t.start_date).toLocaleDateString([], { month: 'short', day: 'numeric' }))}${t.end_date ? ` – ${esc(parseDay(t.end_date).toLocaleDateString([], { month: 'short', day: 'numeric' }))}` : ''}`;
+    const count = (t) => { const until = daysBetween(today, parseDay(t.start_date)); return until > 0 ? [until, until === 1 ? 'day' : 'days'] : [`Day ${daysBetween(parseDay(t.start_date), today) + 1}`, 'of the trip']; };
+    const [t0, ...tRest] = trips;
+    const nights = Array.from({ length: 7 }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() + i); return d; });
+    const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 5);
+    const hWhen = (k) => (k < 0 ? `${-k} day${k === -1 ? '' : 's'} late` : k === 0 ? 'Today' : weekday(new Date(+today + k * DAY)));
+    return `<div class="dsp">
+      <div class="dsp-l">
+        <div class="dsp-top"><span>${esc(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span>${weather && weather.now ? `<span class="dsp-w">${weatherIcon(weather.now.text)}${esc(weather.now.temp)}° · ${esc(weather.now.text)}</span>` : ''}</div>
+        <div class="dsp-clock">${esc(now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''))}</div>
+        <div class="dsp-lb">Up next</div>
+        ${up ? `<button type="button" class="dsp-next" data-act="event" data-id="${up.id}"><span class="dsp-big">${esc(up.title)}</span><span class="dsp-sub">${esc(fmtTime(up.start_at))} · ${esc(inTxt(new Date(up.start_at)))}</span></button>` : '<div class="dsp-sub">Nothing on the shared calendar this week</div>'}
+        ${t0 ? `<div class="dsp-trips"><div class="dsp-lb">Trips</div>
+          <button type="button" class="dsp-trip" data-act="trip-group" data-id="${t0.id}">${kindMark('suitcase', 'k-trip')}<span class="dsp-tn"><b>${esc(t0.name)}</b><span>${span(t0)}</span></span><span class="dsp-tc"><b>${count(t0)[0]}</b><span>${count(t0)[1]}</span></span></button>
+          ${tRest.map((t) => `<button type="button" class="dsp-row" data-act="trip-group" data-id="${t.id}"><span class="t">${esc(t.name)}</span><span class="m">${span(t)} · ${count(t).join(' ')}</span></button>`).join('')}</div>` : ''}
+      </div>
+      <div class="dsp-r">
+        <div class="dsp-lb">Dinners this week</div>
+        ${nights.map((d, i) => { const D = ymd(d), ml = mealFor(D); return `<button type="button" class="dsp-row${i === 0 ? ' tonight' : ''}" data-act="meal-open" data-date="${D}"><span class="d">${i === 0 ? 'Tonight' : esc(weekday(d))}</span><span class="t${ml ? '' : ' none'}">${ml ? esc(mealLine(ml)) : 'Not planned'}</span></button>`; }).join('')}
+        ${home.length ? `<div class="dsp-lb" style="margin-top:18px">Home this week</div>${home.map(({ t, i }) => `<div class="dsp-row${i.k < 0 ? ' late' : ''}"><button type="button" class="row-main" data-act="home-open" data-id="${t.id}"><span class="t">${esc(t.name)}</span></button><span class="m">${hWhen(i.k)}</span><button type="button" class="check" data-act="home-done" data-id="${t.id}" aria-label="Done: ${esc(t.name)}"></button></div>`).join('')}` : ''}
+      </div></div>`;
   }
 
   function render() {
     if (needLogin) { dock.hidden = true; app.innerHTML = viewLogin(); return; }
     if (!loaded) { dock.hidden = true; app.innerHTML = '<p class="empty">Loading…</p>'; return; }
-    dock.hidden = false;
     const v = currentView();
+    dock.hidden = v === 'display';
+    document.body.classList.toggle('display-mode', v === 'display');
     capForm.hidden = v === 'settings';
     parsedEl.hidden = v === 'settings';
     nav.querySelectorAll('a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${v === 'meals' || v === 'settings' ? 'today' : v === 'home' ? 'all' : v}` ? 'page' : 'false'));
     const focusId = document.activeElement && document.activeElement.id;
     const caret = document.activeElement && document.activeElement.selectionStart;
-    app.innerHTML = { today: viewToday, all: viewAll, home: viewHome, people: viewPeople, rewards: viewRewards, settings: viewSettings, meals: viewMeals }[v]();
+    app.innerHTML = { today: viewToday, all: viewAll, home: viewHome, people: viewPeople, rewards: viewRewards, settings: viewSettings, meals: viewMeals, display: viewDisplay }[v]();
     if (focusId === 'psearch' || focusId === 'allsearch' || focusId === 'hsearch') { const el = document.getElementById(focusId); if (el) { el.focus(); el.setSelectionRange(caret, caret); } }
   }
 
@@ -3385,6 +3416,13 @@ import * as TK from './tasks.js';
     if (!sheet.open && await newVersionReady()) { location.reload(); return; }
     refresh().catch(() => {});
   });
+
+  // The hub never goes to the background: tick the clock each minute and reload data every 5.
+  let displayTicks = 0;
+  setInterval(() => {
+    if (currentView() !== 'display' || sheet.open || !loaded) return;
+    if (++displayTicks % 5 === 0) refresh().catch(() => {}); else render();
+  }, 60000);
 
   render();
   refresh().then(loadPushState).catch((err) => { if (!needLogin) toast(err.message); });
