@@ -1071,7 +1071,15 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent-ink);
 .row.sw.trow[data-dir="later"]::before { content: attr(data-later); }
 .row.sw.trow .row-inner { padding: 0 16px; }
 .late-box h3 { margin: 0 0 6px 4px; font-size: 15px; font-weight: 700; color: var(--late); }
-.late-box { margin-bottom: 14px; }
+.late-box { margin-bottom: 4px; }
+.late-more { display: block; margin: 2px auto 0; font-size: 14px; min-height: 36px; }
+.tpart { margin: 16px 4px 8px; font-size: 15px; font-weight: 700; color: var(--fg); }
+.tpart .n { font-weight: 500; color: var(--muted); margin-left: 4px; }
+.routines { display: flex; flex-wrap: wrap; gap: 8px; }
+.routines .habit { min-height: 40px; font-size: 14px; }
+.habit .htime { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.habit .htime.due { color: var(--late); }
+.head .weather { background: none; padding: 0; font-size: 14px; color: var(--muted); }
 .late-bar { width: 4px; align-self: stretch; margin: 6px 0; border-radius: 2px; background: var(--late); flex: none; }
 .tk-focus { display: flex; gap: 10px; justify-content: center; margin: 12px 0 0; }
 
@@ -1191,3 +1199,4 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 .evmark.fest { background: var(--fest-bg); font-size: 20px; }
 .evmark.late-tile { background: color-mix(in srgb, var(--late) 16%, var(--card)); color: var(--late); font-size: 11px; }
 .evmark.k-bday { background: var(--bday-bg); color: var(--bday); }
+.routines .habit:not(.on):not(.completing) .hcheck svg { visibility: hidden; }

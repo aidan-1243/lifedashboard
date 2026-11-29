@@ -481,22 +481,11 @@ import * as TK from './tasks.js';
           open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` },
           later: isToday ? { attrs: `data-act="snooze" data-id="${i.id}"`, label: 'Later' } : null }) });
       }
-      // Medications: today every dose still to take; later days only the non-daily ones
-      if (isToday) for (const x of medSlotsToday().filter((x) => !x.log)) {
-        out.push({ k: 'med', at: +x.at, html: trow({ when: fmtShortTime(x.at.toISOString()), icon: 'pill', cls: 'k-med', title: `${esc(x.med.name)}${x.med.dose ? ` <span class="tdim">${esc(x.med.dose)}</span>` : ''}`,
-          meta: x.at < now ? '<span class="late">Due now</span>' : `Medication · ${esc(fmtTime(x.at.toISOString()))}`, open: `data-act="med-open" data-id="${x.med.id}"`, done: { attrs: `data-act="med-take" data-id="${x.med.id}" data-slot="${x.slot}"`, label: `Taken: ${x.med.name}` },
-          later: { attrs: `data-act="med-skip" data-id="${x.med.id}" data-slot="${x.slot}"`, label: 'Skip dose' } }) });
-      } else for (const m of (data.meds || []).filter((m) => !((m.freq || 'daily') === 'daily' && (+m.interval_n || 1) === 1))) {
+      // Medications: today they're chips in Routines; later days only the non-daily ones
+      if (!isToday) for (const m of (data.meds || []).filter((m) => !((m.freq || 'daily') === 'daily' && (+m.interval_n || 1) === 1))) {
         for (const slot of slotsOn(m, D)) out.push({ k: 'med', at: at(D, slot), html: trow({ when: fmtSlot(slot), icon: 'pill', cls: 'k-med', title: esc(m.name), meta: `Medication · ${esc(describeSchedule(m).split(' · ')[0])}`, open: `data-act="med-open" data-id="${m.id}"` }) });
       }
-      // Habits: today only
-      if (isToday) for (const t of myHabits().filter((t) => TK.isDueOn(t, D))) {
-        const o = taskOcc(t); if (o && !o.future && o.log) continue;
-        const s = streakOf(t).current;
-        out.push({ k: 'habit', at: t.time ? at(D, t.time) : null, html: trow({ when: t.time ? fmtSlot(t.time) : '', icon: 'check', cls: 'k-habit', title: esc(t.title), meta: `Habit${s ? ` · ${s} 🔥` : ''}`,
-          open: `data-act="task-open" data-id="${t.id}"`, done: { attrs: `data-act="habit" data-id="${t.id}"`, label: `Done: ${t.title}` },
-          later: { attrs: `data-act="task-skip" data-id="${t.id}" data-occ="${esc(o ? o.key : D)}"`, label: 'Skip today' } }) });
-      }
+      // Habits: today they're chips in Routines (not shown on later days)
       // Home: due this day (overdue ones are in Today's late block)
       for (const { t, i } of homeTasks.filter((x) => x.i.due === D && x.i.k >= 0)) {
         out.push({ k: 'home', at: null, html: trow({ icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${esc(t.room || '')}${t.est ? ` · ${esc(t.est)}` : ''}`,
@@ -526,26 +515,44 @@ import * as TK from './tasks.js';
       }
       // No time first (birthdays, dates, credits, all-day events, Home, habits, tasks), then by the clock
       return out.sort((x, y) => (x.at === null) !== (y.at === null) ? (x.at === null ? -1 : 1)
-        : x.at === null ? (KIND_ORDER[x.k] ?? 9) - (KIND_ORDER[y.k] ?? 9) : x.at - y.at).map((x) => x.html);
+        : x.at === null ? (KIND_ORDER[x.k] ?? 9) - (KIND_ORDER[y.k] ?? 9) : x.at - y.at);
     }
 
     // Today's late block: overdue tasks (nagging ones first), then overdue Home tasks
-    const lateRows = [
-      ...missedDoses.map(({ m, slot }) => trow({ late: true, icon: 'pill', cls: 'k-med', title: `${esc(m.name)}${m.dose ? ` <span class="tdim">${esc(m.dose)}</span>` : ''}`,
-        meta: `Not logged · yesterday ${esc(fmtSlot(slot))}`, open: `data-act="med-open" data-id="${m.id}" data-date="${yday}" data-slot="${slot}"`,
-        done: { attrs: `data-act="med-take" data-id="${m.id}" data-slot="${slot}" data-date="${yday}"`, label: `Took it yesterday: ${m.name}` },
-        later: { attrs: `data-act="med-skip" data-id="${m.id}" data-slot="${slot}" data-date="${yday}"`, label: 'Missed it' } })),
-      ...overdue.map((i) => { const [ic, cl] = itemIcon(i); return trow({ late: true, icon: ic, cls: cl, title: esc(i.title), meta: `${esc(overdueText(i.due_at))}${isNagging(i) ? ` · ${{ hourly: 'hourly', daily: 'daily', weekly: 'weekly' }[i.nag]}` : ''}${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
+    const missedByMed = [...new Set(missedDoses.map((x) => x.m))].map((m) => ({ m, slots: missedDoses.filter((x) => x.m === m).map((x) => x.slot) }));
+    const lateList = [
+      ...missedByMed.map(({ m, slots }) => ({ days: 1, html: trow({ late: true, icon: 'pill', cls: 'k-med', title: `${esc(m.name)}${m.dose ? ` <span class="tdim">${esc(m.dose)}</span>` : ''}`,
+        meta: slots.length > 1 ? `Missed ${slots.length} doses · yesterday` : `Not logged · yesterday ${esc(fmtSlot(slots[0]))}`, open: `data-act="med-open" data-id="${m.id}" data-date="${yday}" data-slot="${slots[0]}"`,
+        done: { attrs: `data-act="med-take" data-id="${m.id}" data-slot="${slots.join(',')}" data-date="${yday}"`, label: `Took it yesterday: ${m.name}` },
+        later: { attrs: `data-act="med-skip" data-id="${m.id}" data-slot="${slots.join(',')}" data-date="${yday}"`, label: 'Missed it' } }) })),
+      ...overdue.map((i) => { const [ic, cl] = itemIcon(i); return { days: Math.max(0, (+sod - Date.parse(i.due_at)) / DAY), html: trow({ late: true, icon: ic, cls: cl, title: esc(i.title), meta: `${esc(overdueText(i.due_at))}${isNagging(i) ? ` · ${{ hourly: 'hourly', daily: 'daily', weekly: 'weekly' }[i.nag]}` : ''}${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
         open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `${i.source === 'wayfare' ? 'Booked' : 'Done'}: ${i.title}` },
-        later: { attrs: `data-act="item-tomorrow" data-id="${i.id}" data-to="${tomorrowAt(i.due_at)}"`, label: 'Tomorrow' } }); }),
-      ...homeTasks.filter((x) => x.i.k < 0).sort((a, b) => a.i.k - b.i.k).map(({ t, i }) => trow({ late: true, icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${-i.k} day${i.k === -1 ? '' : 's'} late`,
+        later: { attrs: `data-act="item-tomorrow" data-id="${i.id}" data-to="${tomorrowAt(i.due_at)}"`, label: 'Tomorrow' } }) }; }),
+      ...homeTasks.filter((x) => x.i.k < 0).map(({ t, i }) => ({ days: -i.k, html: trow({ late: true, icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${-i.k} day${i.k === -1 ? '' : 's'} late`,
         open: `data-act="home-open" data-id="${t.id}"`, done: { attrs: `data-act="home-done" data-id="${t.id}"`, label: `Done: ${t.name}` },
-        later: { attrs: `data-act="home-week" data-id="${t.id}"`, label: 'Next week' } })),
+        later: { attrs: `data-act="home-week" data-id="${t.id}"`, label: 'Next week' } }) })),
     ];
+    const lateRows = lateList.sort((a, b) => b.days - a.days).map((x) => x.html);
+    const lateShown = ui.lateAll ? lateRows : lateRows.slice(0, 3);
+
+    // Routines: today's habits and medication doses as tap-to-check chips (press and hold for details)
+    const check = '<span class="hcheck" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>';
+    const habitChips = myHabits().filter((t) => TK.isDueOn(t, ymd(sod))).map((t) => { const o = taskOcc(t); const on = !!(o && o.log && o.log.status !== 'skipped'); const st = streakOf(t).current;
+      return `<button type="button" class="habit${on ? ' on' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''}</button>`; });
+    const medChips = medSlotsToday().filter((x) => !(x.log && x.log.status === 'skipped')).map((x) => { const on = !!x.log; const due = !on && x.at < now;
+      return `<button type="button" class="habit${on ? ' on' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
+    const chips = [...medChips, ...habitChips];
+    const doneChips = chips.filter((c) => c.includes('habit on')).length;
     const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
       open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` } }));
-    const todayRows = [...lateRows, ...top3, ...entriesFor(ymd(sod), true)];
-    const weekDays = Array.from({ length: 6 }, (_, i) => { const d = new Date(+sod + (i + 1) * DAY); return { d, D: ymd(d), rows: entriesFor(ymd(d), false) }; }).filter((x) => x.rows.length);
+    const todayEntries = entriesFor(ymd(sod), true);
+    const todayRows = [...lateRows, ...top3, ...todayEntries.map((x) => x.html)];
+    // The rest of today by part of the day; things with no time go first
+    const partOf = (x) => { if (x.at === null) return 0; const hh = new Date(x.at).getHours(); return hh < 12 ? 1 : hh < 17 ? 2 : 3; };
+    const PARTS = ['Anytime today', 'This morning', 'This afternoon', 'Tonight'];
+    const partHtml = PARTS.map((label, n) => { const rows = [...(n === 0 ? top3 : []), ...todayEntries.filter((x) => partOf(x) === n).map((x) => x.html)];
+      return rows.length ? `<h3 class="tpart">${label}</h3>${listCard(rows, { keepWhen: true })}` : ''; }).join('');
+    const weekDays = Array.from({ length: 6 }, (_, i) => { const d = new Date(+sod + (i + 1) * DAY); return { d, D: ymd(d), rows: entriesFor(ymd(d), false).map((x) => x.html) }; }).filter((x) => x.rows.length);
 
     // catch up with
     const reach = data.people.map((p) => ({ p, s: checkinStatus(p) })).filter((x) => x.s && x.s.overdue)
@@ -572,15 +579,15 @@ import * as TK from './tasks.js';
     return `
       <header class="head">
         <a class="gear" href="#settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
-        <h1>Good ${part}${name ? `, ${esc(name)}` : ''}</h1>
-        <span class="summary">${esc(summary)}</span>
+        <h1>${esc(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</h1>
+        ${viewWeather() || `<span class="summary">${esc(summary)}</span>`}
       </header>
-      ${viewWeather()}
       <div class="week" role="list" aria-label="Next 7 days">${days}</div>
       ${viewSetup()}
-      <section aria-label="Today">${head(`Today <span class="n">${todayRows.length || ''}</span>`, { key: 'rest' })}
-        ${isCol('rest') || !lateRows.length ? '' : `<div class="late-box"><h3>${lateRows.length} late</h3>${listCard(lateRows, { keepWhen: true })}</div>`}
-        ${isCol('rest') ? '' : todayRows.length > lateRows.length ? listCard(todayRows.slice(lateRows.length), { keepWhen: true }) : lateRows.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
+      <section aria-label="Today">${head(`Today <span class="n">${todayRows.length + chips.length - doneChips || ''}</span>`, { key: 'rest' })}
+        ${isCol('rest') || !lateRows.length ? '' : `<div class="late-box"><h3>${lateRows.length} late</h3>${listCard(lateShown, { keepWhen: true })}${lateRows.length > 3 ? `<button type="button" class="link late-more" data-act="late-more">${ui.lateAll ? 'Show less' : `Show ${lateRows.length - 3} more`}</button>` : ''}</div>`}
+        ${isCol('rest') || !chips.length ? '' : `<h3 class="tpart">Routines <span class="n">${doneChips} of ${chips.length}</span></h3><div class="routines">${chips.join('')}</div>`}
+        ${isCol('rest') ? '' : partHtml ? partHtml : lateRows.length || chips.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
         ${isCol('upcoming') ? '' : weekDays.length ? weekDays.map((x) => `<div class="tday"><button type="button" class="tday-h" data-act="day" data-date="${x.D}">${esc(x.d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</button>${listCard(x.rows, { keepWhen: true })}</div>`).join('') : '<div class="allclear">Nothing else this week.</div>'}</section>
       ${catchUp}
@@ -1817,11 +1824,11 @@ import * as TK from './tasks.js';
     const types = ALL_TYPES.map(([k, v]) => `<button type="button" data-act="all-type" data-v="${k}" aria-pressed="${type === k}">${v}</button>`).join('');
     const areas = [['all', 'All areas'], ...Object.entries(AREAS), ['none', 'No area']].map(([k, v]) => `<button type="button" data-act="area" data-v="${k}" aria-pressed="${ui.allArea === k}">${v}</button>`).join('');
     return `
-      <header class="head-row"><h1>Everything <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">+</button></span></header>
+      <header class="head-row"><h1>Lists <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">+</button></span></header>
       <input class="search" id="allsearch" type="search" placeholder="Search everything" aria-label="Search everything" value="${esc(ui.q)}">
       ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="chips-scroll filters" role="group" aria-label="Filter by type">${types}</div>
       ${type === 'tasks' ? `<div class="chips-scroll filters" role="group" aria-label="Filter by area">${areas}</div>` : ''}
-      ${allSections(type) || '<div class="allclear">Nothing here.</div>'}
+      ${type === 'home' ? viewHome() : allSections(type) || '<div class="allclear">Nothing here.</div>'}
       ${type === 'all' ? '<p class="hint">Showing Home due this month and people in the next 30 days. Pick a type to see all of them.</p>' : ''}
       ${(type === 'all' || type === 'tasks') && done.length ? `<button type="button" class="link" data-act="toggle-done">${ui.showDone ? 'Hide' : 'Show'} done today (${done.length})</button>
         ${ui.showDone ? listCard(done.map((i) => itemRow(i))) : ''}` : ''}`}
@@ -2424,7 +2431,7 @@ import * as TK from './tasks.js';
     const v = currentView();
     capForm.hidden = v === 'settings';
     parsedEl.hidden = v === 'settings';
-    nav.querySelectorAll('a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${v === 'meals' || v === 'settings' ? 'today' : v}` ? 'page' : 'false'));
+    nav.querySelectorAll('a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${v === 'meals' || v === 'settings' ? 'today' : v === 'home' ? 'all' : v}` ? 'page' : 'false'));
     const focusId = document.activeElement && document.activeElement.id;
     const caret = document.activeElement && document.activeElement.selectionStart;
     app.innerHTML = { today: viewToday, all: viewAll, home: viewHome, people: viewPeople, rewards: viewRewards, settings: viewSettings, meals: viewMeals }[v]();
@@ -3151,9 +3158,10 @@ import * as TK from './tasks.js';
     const id = +el.dataset.id;
     const act = el.dataset.act;
     if (act === 'all-type') { ui.allType = el.dataset.v; render(); return; }
+    if (act === 'late-more') { ui.lateAll = !ui.lateAll; render(); return; }
     if (act === 'task-open') { const t = taskById(id); if (t) openTask(t); return; }
     if (act === 'task-skip') { const t = taskById(id); if (t) taskDo(t, 'skipped', { key: el.dataset.occ }).catch((err) => toast(err.message)); return; }
-    if (act === 'med-skip') { logMed(id, el.dataset.slot, 'skipped', el.dataset.date || todayYmd()).catch((err) => toast(err.message)); return; }
+    if (act === 'med-skip') { (async () => { for (const sl of el.dataset.slot.split(',')) await logMed(id, sl, 'skipped', el.dataset.date || todayYmd()); })().catch((err) => toast(err.message)); return; }
     if (act === 'home-week') { homeSnooze(id, 7).catch((err) => toast(err.message)); return; }
     if (act === 'rw-not-now') {
       const c = rwCard(el.dataset.card), b = c && rwBen(c, el.dataset.ben); const p = b && RW.benUse(rwCtx(), c, b, startOfDay().getFullYear()).cur;
@@ -3290,7 +3298,7 @@ import * as TK from './tasks.js';
         const undo = remember(`Done: ${plural(ids.length, 'Home task')}`, { k: 'home-log', ids, date: todayYmd(), snooze });
         await refresh(); toast(`Marked ${plural(ids.length, 'task')} done`, undo);
       }
-      else if (act === 'med-take') await logMed(id, el.dataset.slot, 'taken', el.dataset.date || todayYmd());
+      else if (act === 'med-take') { for (const sl of el.dataset.slot.split(',')) await logMed(id, sl, 'taken', el.dataset.date || todayYmd()); }
       else if (act === 'med-undo') { if (confirm('Undo this dose?')) await logMed(id, el.dataset.slot, 'undo'); }
       else if (act === 'med-open') { const t = taskById(id); if (!t) return;
         if (el.dataset.date && el.dataset.slot) { const key = TK.occKey(el.dataset.date, el.dataset.slot); openTask(t, { occ: { date: el.dataset.date, time: el.dataset.slot, key, log: taskLog(t).find((l) => l.occ === key) || null, late: true } }); }
