@@ -1465,6 +1465,9 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
       if (await env.DB.prepare('SELECT 1 FROM task_nags WHERE key = ?').bind(key).first()) continue;
     } else {
       if (open.every((o) => !o.tm && !o.late) && minutesNow < 9 * 60) continue; // date-only: start at 9am
+      // Habits and meds can stop for the day at a set time ("Until"); late one-offs still nag
+      const until = t.details && /^\d\d:\d\d$/.test(t.details.nag_until) ? t.details.nag_until : null;
+      if (until && !open.some((o) => o.late) && minutesNow >= +until.slice(0, 2) * 60 + +until.slice(3)) continue;
       key = `task:${t.id}:${uid}:hourly`;
       const nag = await env.DB.prepare('SELECT last_at FROM task_nags WHERE key = ?').bind(key).first();
       if (nag && (now - Date.parse(nag.last_at)) / 60000 < 58) continue;

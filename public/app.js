@@ -537,11 +537,12 @@ import * as TK from './tasks.js';
 
     // Routines: today's habits and medication doses as tap-to-check chips (press and hold for details)
     const check = '<span class="hcheck" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>';
+    const pastCutoff = (t) => { const u = t && t.details && t.details.nag_until; return !!u && `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` >= u; };
     const habitChips = myHabits().filter((t) => TK.isDueOn(t, ymd(sod))).map((t) => { const o = taskOcc(t); const on = !!(o && o.log && o.log.status !== 'skipped'); const st = streakOf(t).current;
-      return `<button type="button" class="habit${on ? ' on' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''}</button>`; });
+      return `<button type="button" class="habit${on ? ' on' : pastCutoff(t) ? ' past' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''}</button>`; });
     const medChips = medSlotsToday().filter((x) => !(x.log && x.log.status === 'skipped')).map((x) => { const on = !!x.log; const due = !on && x.at < now;
-      return `<button type="button" class="habit${on ? ' on' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
-    const chips = [...medChips, ...habitChips];
+      return `<button type="button" class="habit${on ? ' on' : pastCutoff(taskById(x.med.id)) ? ' past' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
+    const chips = [...medChips, ...habitChips].filter((c) => !c.includes('habit past')); // past their "Until" time: hidden (still in Lists)
     const doneChips = chips.filter((c) => c.includes('habit on')).length;
     const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3${i.area ? ` · ${esc(AREAS[i.area] || '')}` : ''}`,
       open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` } }));
@@ -821,6 +822,8 @@ import * as TK from './tasks.js';
         ${sw('nag', !!t.nag, 'Nag until done')}
         ${t.kind === 'task' ? `<p class="hint tk-hint" data-tkshow="nagoff">${details.silent ? 'Off: no alerts.' : 'Off: one alert when it’s due.'}</p>` : ''}
         <label class="tk-row tk-sub" data-tkshow="nag"><span>How often</span><select name="nag_mode">${opt([['hourly', 'Hourly'], ['daily', 'Daily'], ['weekly', 'Weekly']], t.nag_mode || 'hourly')}</select></label>
+        ${t.kind === 'habit' || t.kind === 'med' ? `<label class="tk-row tk-sub" data-tkshow="naguntil"><span>Until</span><input type="time" name="nag_until" value="${esc(details.nag_until || '')}" aria-label="Stop reminding at"></label>
+        <p class="hint tk-hint" data-tkshow="naguntil">No reminders from this time on. Leave empty to remind all day.</p>` : ''}
         <label class="tk-row tk-sub" data-tkshow="nagday"><span>On</span><select name="nag_dow">${opt(WEEKDAY_NAMES.map((d, i) => [i, d]), t.nag_dow ?? 1)}</select></label>
         <label class="tk-row tk-sub" data-tkshow="nagtime"><span>At</span><input type="time" name="nag_time" value="${esc(t.nag_time || '09:00')}"></label>
         ${users.length > 1 ? `<label class="tk-row" data-tkshow="nag"><span>For</span><select name="remind_to">${opt([['', 'Me'], ...users.filter((u) => !data.me || u.id !== data.me.id).map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? '')}</select></label>` : ''}
@@ -839,7 +842,7 @@ import * as TK from './tasks.js';
     const show = () => {
       const has = (n) => form[n] && form[n].checked;
       const vis = { date: has('has_date'), time: has('has_date') && has('has_time') && form.repeat.value !== 'custom', custom: has('has_date') && form.repeat.value === 'custom',
-        nag: has('nag'), nagoff: !has('nag') && has('has_date'), nagday: has('nag') && form.nag_mode.value === 'weekly', nagtime: has('nag') && form.nag_mode.value !== 'hourly' };
+        nag: has('nag'), nagoff: !has('nag') && has('has_date'), nagday: has('nag') && form.nag_mode.value === 'weekly', nagtime: has('nag') && form.nag_mode.value !== 'hourly', naguntil: has('nag') && form.nag_mode.value === 'hourly' };
       form.querySelectorAll('[data-tkshow]').forEach((el) => { el.hidden = !vis[el.dataset.tkshow]; });
       const tr = form.querySelector('label.tk-row:has([name="has_time"])'); if (tr) tr.hidden = !vis.date || form.repeat.value === 'custom';
       const on = form.querySelector('[data-onlabel]'); if (on) on.textContent = form.repeat.value === 'never' ? 'On' : 'Starts'; // a repeating task's date is when it starts
@@ -921,7 +924,7 @@ import * as TK from './tasks.js';
       const f = new FormData(form);
       const hasDate = !!form.has_date.checked, repeat = hasDate ? f.get('repeat') : 'never';
       if (t.kind === 'med' && (!hasDate || (repeat !== 'custom' && !form.has_time.checked))) { toast('Medications need a date and a time'); return; }
-      const body = { kind: t.kind, title: f.get('title').trim(), details: { ...details, notes: f.get('notes').trim() || undefined, ...(f.has('dose') ? { dose: f.get('dose').trim() || undefined } : {}),
+      const body = { kind: t.kind, title: f.get('title').trim(), details: { ...details, notes: f.get('notes').trim() || undefined, ...(f.has('dose') ? { dose: f.get('dose').trim() || undefined } : {}), ...(f.has('nag_until') ? { nag_until: f.get('nag_until') || undefined } : {}),
         ...(t.kind === 'task' ? { area: f.get('area') || undefined, person_id: +f.get('person_id') || undefined, trip_id: f.has('trip_id') ? +f.get('trip_id') || undefined : details.trip_id, top3: form.top3.checked ? 1 : undefined } : {}) },
         date: hasDate ? f.get('date') : null, time: hasDate && form.has_time.checked && repeat !== 'custom' ? f.get('time') : null, repeat, custom: null,
         nag: form.nag.checked ? 1 : 0, nag_mode: f.get('nag_mode'), nag_time: f.get('nag_time'), nag_dow: +f.get('nag_dow') };
