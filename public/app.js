@@ -591,7 +591,7 @@ import * as TK from './tasks.js';
   };
 
   // Up to 3 upcoming trips in one card: name, dates, booking status, countdown.
-  // On your radar: one line each for upcoming trips (and passport checks), close birthdays
+  // Coming up: one line each for upcoming trips (and passport checks), close birthdays
   // beyond this week, and people to catch up with
   function viewRadar(open, reach) {
     const today = startOfDay();
@@ -623,7 +623,7 @@ import * as TK from './tasks.js';
     for (const { p, s } of reach) rows.push(line('chat', 'k-people', `Catch up with ${esc(p.name)}`, s.since === null ? 'no talks yet' : `${s.since} days`, `data-act="person" data-id="${p.id}"`,
       `<button type="button" class="check rtalk" data-act="talked" data-id="${p.id}" aria-label="Log that you talked to ${esc(p.name)}"></button>`));
     if (!rows.length) return '';
-    return `<section aria-label="On your radar">${head('On your radar', { key: 'radar' })}${isCol('radar') ? '' : `<div class="card"><ul class="list">${rows.join('')}</ul></div>`}</section>`;
+    return `<section aria-label="Coming up">${head('Coming up', { key: 'radar' })}${isCol('radar') ? '' : `<div class="card"><ul class="list">${rows.join('')}</ul></div>`}</section>`;
   }
 
   // ---------- weather ----------
