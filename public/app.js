@@ -612,7 +612,7 @@ import * as TK from './tasks.js';
       <button type="button" class="row-main" ${attrs}><div class="t">${text}</div></button><span class="rmeta">${meta}</span>${extra}</div></li>`;
     const rows = [];
     const trips = (data.trips || []).filter((t) => parseDay(t.end_date || t.start_date) >= today)
-      .sort((a, b) => (a.start_date < b.start_date ? -1 : 1)).slice(0, 3);
+      .sort((a, b) => (a.start_date < b.start_date ? -1 : 1)).slice(0, 4);
     const warns = new Map(); // document -> trips it may not cover
     for (const trip of trips) {
       const start = parseDay(trip.start_date), end = parseDay(trip.end_date || trip.start_date);
