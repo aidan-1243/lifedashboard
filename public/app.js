@@ -557,24 +557,9 @@ import * as TK from './tasks.js';
     // catch up with
     const reach = data.people.map((p) => ({ p, s: checkinStatus(p) })).filter((x) => x.s && x.s.overdue)
       .sort((a, b) => (b.s.since ?? 9999) - (a.s.since ?? 9999)).slice(0, 4);
-    const catchUp = reach.length ? `<section>${head(`Catch up with <span class="n">${reach.length}</span>`, { key: 'catchup' })}${isCol('catchup') ? '' : `<div class="people-grid">${reach.map(({ p, s }) => {
-      const note = (p.notes || '').split('\n')[0].slice(0, 50);
-      const sub = [s.since === null ? 'No contact logged' : `${s.since} days`, note].filter(Boolean).join(' · ');
-      const primary = `<button type="button" class="pbtn" data-act="person" data-id="${p.id}">Open</button>`;
-      return `<div class="pcard">
-        <button type="button" class="who" data-act="person" data-id="${p.id}">
-          <span class="avatar a-people" style="width:40px;height:40px;font-size:15px">${esc(initials(p.name))}</span>
-          <span><strong>${esc(p.name)}</strong><span class="s">${esc(sub)}</span></span>
-        </button>
-        <div class="acts">${primary}<button type="button" class="pbtn icon" data-act="talked" data-id="${p.id}" aria-label="Log that you talked to ${esc(p.name)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></button></div>
-      </div>`;
-    }).join('')}</div>`}</section>` : '';
 
     const undated = open.filter((i) => !i.due_at && !i.top3).length;
     const synced = data.settings.events_synced_at;
-    const tripCard = viewTripCard(open);
-    // A group (with its divider) only appears when something is in it
-    const tgroup = (label, html) => (html.trim() ? `<div class="tgroup" role="group" aria-label="${label}">${html}</div>` : '');
 
     return `
       <header class="head">
@@ -590,8 +575,7 @@ import * as TK from './tasks.js';
         ${isCol('rest') ? '' : partHtml ? partHtml : lateRows.length || chips.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
         ${isCol('upcoming') ? '' : weekDays.length ? weekDays.map((x) => `<div class="tday"><button type="button" class="tday-h" data-act="day" data-date="${x.D}">${esc(x.d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</button>${listCard(x.rows, { keepWhen: true })}</div>`).join('') : '<div class="allclear">Nothing else this week.</div>'}</section>
-      ${catchUp}
-      ${tgroup('Later', tripCard)}
+      ${viewRadar(open, reach)}
       ${undated ? `<a class="link" href="#all">${plural(undated, 'task')} without a date ›</a>` : ''}
     `;
   }
@@ -606,39 +590,39 @@ import * as TK from './tasks.js';
   };
 
   // Up to 3 upcoming trips in one card: name, dates, booking status, countdown.
-  function viewTripCard(open) {
+  // On your radar: one line each for upcoming trips (and passport checks), close birthdays
+  // beyond this week, and people to catch up with
+  function viewRadar(open, reach) {
     const today = startOfDay();
+    const line = (icon, cls, text, meta, attrs, extra = '') => `<li class="row rrow"><div class="row-inner">${kindMark(icon, cls)}
+      <button type="button" class="row-main" ${attrs}><div class="t">${text}</div></button><span class="rmeta">${meta}</span>${extra}</div></li>`;
+    const rows = [];
     const trips = (data.trips || []).filter((t) => parseDay(t.end_date || t.start_date) >= today)
       .sort((a, b) => (a.start_date < b.start_date ? -1 : 1)).slice(0, 3);
-    if (!trips.length) return '';
     const warns = new Map(); // document -> trips it may not cover
-    const rows = trips.map((trip) => {
+    for (const trip of trips) {
       const start = parseDay(trip.start_date), end = parseDay(trip.end_date || trip.start_date);
       const until = daysBetween(today, start);
-      const len = daysBetween(start, end) + 1;
-      const big = until > 0 ? `${until}` : `Day ${daysBetween(start, today) + 1}`;
-      const unit = until > 0 ? (until === 1 ? 'day' : 'days') : `of ${len}`;
       const tripAll = data.items.filter((i) => i.trip_id === trip.id);
       const toBook = open.filter((i) => i.trip_id === trip.id);
-      const late = toBook.filter((i) => i.due_at && Date.parse(i.due_at) < Date.now()).length;
       // Booking status is known only for trips synced from Wayfare
-      const bookBit = !tripAll.length ? '' : toBook.length ? ` · ${tripAll.length - toBook.length} of ${tripAll.length} booked${late ? ` · <span class="late">${late} late</span>` : ''}` : ' · <span class="ok">✓ all booked</span>';
+      const booked = !tripAll.length ? '' : toBook.length ? ` · ${tripAll.length - toBook.length} of ${tripAll.length} booked` : ' · all booked';
+      rows.push(line('suitcase', 'k-trip', `${esc(trip.name)}<span class="tdim">${booked}</span>`,
+        until > 0 ? `in ${plural(until, 'day')}` : `day ${daysBetween(start, today) + 1} of ${daysBetween(start, end) + 1}`, `data-act="trip-group" data-id="${trip.id}"`));
       // Many countries require 6 months of passport validity after you leave.
       const sixAfter = new Date(end); sixAfter.setMonth(sixAfter.getMonth() + 6);
       for (const d of data.documents || []) if (parseDay(d.expires_on) < sixAfter) { if (!warns.has(d.id)) warns.set(d.id, { d, trips: [] }); warns.get(d.id).trips.push(trip.name); }
-      const tag = 'button';
-      const attrs = ` type="button" data-act="trip-group" data-id="${trip.id}"`;
-      return `<${tag} class="trip-row"${attrs} aria-label="${esc(trip.name)}, ${until > 0 ? `${until} days away` : 'in progress'}">
-        <span style="min-width:0;flex:1"><strong class="name">${esc(trip.name)}</strong>
-          <span class="dates">${esc(fmtRange(trip.start_date, trip.end_date))}${bookBit}</span></span>
-        <span class="count"><b>${esc(big)}</b><span>${esc(unit)}</span></span>
-      </${tag}>`;
-    }).join('');
-    return `<section class="trip a-travel" aria-label="Upcoming trips">
-      <span class="label">${trips.length > 1 ? 'Upcoming trips' : daysBetween(today, parseDay(trips[0].start_date)) > 0 ? 'Next trip' : 'On your trip'}</span>
-      ${rows}
-      ${[...warns.values()].map(({ d, trips }) => `<div class="trip-warn">${esc(d.name)} expires ${esc(parseDay(d.expires_on).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }))}: check it covers ${esc(new Intl.ListFormat('en', { type: 'conjunction' }).format(trips))}.</div>`).join('')}
-    </section>`;
+    }
+    for (const { d, trips: ts } of warns.values()) rows.push(line('suitcase', 'k-trip', `<span class="late">${esc(d.name)} expires ${esc(parseDay(d.expires_on).toLocaleDateString([], { month: 'short', year: 'numeric' }))}</span>`,
+      `check ${esc(ts[0])}${ts.length > 1 ? ` +${ts.length - 1}` : ''}`, `data-act="doc" data-id="${d.id}"`));
+    // Family and close friends' birthdays 7–30 days out (sooner ones are already in This week)
+    for (const p of data.people.filter((p) => inCircle(p) && p.bday_notify !== 0).map((p) => ({ p, b: birthdayIn(p.birthday) })).filter((x) => x.b && x.b.days >= 7 && x.b.days <= 30).sort((a, b) => a.b.days - b.b.days)) {
+      rows.push(line('balloon', 'k-bday', `${esc(p.p.name)}'s birthday`, `in ${p.b.days} days`, `data-act="person" data-id="${p.p.id}"`));
+    }
+    for (const { p, s } of reach) rows.push(line('chat', 'k-people', `Catch up with ${esc(p.name)}`, s.since === null ? 'no talks yet' : `${s.since} days`, `data-act="person" data-id="${p.id}"`,
+      `<button type="button" class="check rtalk" data-act="talked" data-id="${p.id}" aria-label="Log that you talked to ${esc(p.name)}"></button>`));
+    if (!rows.length) return '';
+    return `<section aria-label="On your radar">${head('On your radar', { key: 'radar' })}${isCol('radar') ? '' : `<div class="card"><ul class="list">${rows.join('')}</ul></div>`}</section>`;
   }
 
   // ---------- weather ----------

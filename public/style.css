@@ -1200,3 +1200,6 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 .evmark.late-tile { background: color-mix(in srgb, var(--late) 16%, var(--card)); color: var(--late); font-size: 11px; }
 .evmark.k-bday { background: var(--bday-bg); color: var(--bday); }
 .routines .habit:not(.on):not(.completing) .hcheck svg { visibility: hidden; }
+.rrow .row-inner { align-items: center; }
+.rrow .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rrow .rmeta { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 8px; }
