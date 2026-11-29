@@ -32,7 +32,7 @@ import * as TK from './tasks.js';
   let weatherAt = 0;
   let needLogin = false; // only used for local development (online, Cloudflare Access is the sign-in)
   let loaded = false;
-  const ui = { allType: 'all', rwTab: 'use', rwWho: 'all', rwType: 'all', allArea: 'all', peopleFilter: 'birthdays', peopleQuery: '', showDone: false, q: '', homeView: 'now', homeRoom: '', homeQ: '', mealWeek: 0 };
+  const ui = { allType: 'all', rwTab: 'use', rwWho: 'all', rwType: 'all', peopleFilter: 'birthdays', peopleQuery: '', showDone: false, q: '', homeView: 'now', homeRoom: '', homeQ: '', mealWeek: 0 };
   const CIRCLES = { family: 'Family', close: 'Close friend', friends: 'Friend' };
   const inCircle = (p) => p && (p.circle === 'family' || p.circle === 'close');
 
@@ -1762,8 +1762,7 @@ import * as TK from './tasks.js';
     const out = [];
     const want = (k) => type === 'all' || type === k;
     if (want('tasks')) {
-      const filter = (i) => ui.allArea === 'all' || (ui.allArea === 'none' ? !i.area : i.area === ui.allArea);
-      const open = data.items.filter((i) => i.status === 'open' && filter(i));
+      const open = data.items.filter((i) => i.status === 'open');
       const tasks = open.filter((i) => i.kind === 'task');
       const whenFor = (i) => (Date.parse(i.due_at) < Date.now() ? 'Late' : whenShort(i.due_at));
       const dated = tasks.filter((i) => i.due_at).sort((x, y) => Date.parse(x.due_at) - Date.parse(y.due_at));
@@ -1809,12 +1808,10 @@ import * as TK from './tasks.js';
     const openTasks = data.items.filter((i) => i.status === 'open' && i.kind === 'task').length;
     const done = data.items.filter((i) => i.status === 'done' && i.done_at && Date.now() - Date.parse(i.done_at) < DAY);
     const types = ALL_TYPES.map(([k, v]) => `<button type="button" data-act="all-type" data-v="${k}" aria-pressed="${type === k}">${v}</button>`).join('');
-    const areas = [['all', 'All areas'], ...Object.entries(AREAS), ['none', 'No area']].map(([k, v]) => `<button type="button" data-act="area" data-v="${k}" aria-pressed="${ui.allArea === k}">${v}</button>`).join('');
     return `
       <header class="head-row"><h1>Lists <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">+</button></span></header>
       <input class="search" id="allsearch" type="search" placeholder="Search everything" aria-label="Search everything" value="${esc(ui.q)}">
       ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="chips-scroll filters" role="group" aria-label="Filter by type">${types}</div>
-      ${type === 'tasks' ? `<div class="chips-scroll filters" role="group" aria-label="Filter by area">${areas}</div>` : ''}
       ${type === 'home' ? viewHome() : allSections(type) || '<div class="allclear">Nothing here.</div>'}
       ${type === 'all' ? '<p class="hint">Showing Home due this month and people in the next 30 days. Pick a type to see all of them.</p>' : ''}
       ${(type === 'all' || type === 'tasks') && done.length ? `<button type="button" class="link" data-act="toggle-done">${ui.showDone ? 'Hide' : 'Show'} done today (${done.length})</button>
@@ -3312,7 +3309,6 @@ import * as TK from './tasks.js';
         await api('/api/settings', { method: 'PATCH', body: { weather_lat: '', weather_lon: '' } });
         weather = null; weatherAt = 0; await refresh(); toast('Weather location removed');
       }
-      else if (act === 'area') { ui.allArea = el.dataset.v; render(); }
       else if (act === 'pfilter') { ui.peopleFilter = el.dataset.v; render(); }
       else if (act === 'toggle-done') { ui.showDone = !ui.showDone; render(); }
       else if (act === 'palette') { window.lifeTheme.setPalette(el.dataset.v); data.settings.palette = el.dataset.v; render(); await api('/api/settings', { method: 'PATCH', body: { palette: el.dataset.v } }); }
