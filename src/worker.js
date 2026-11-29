@@ -1484,7 +1484,7 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
     const first1 = (t.details && t.details.first) || t.title;
     const title = t.kind === 'med' ? `${first ? 'Time for' : 'Still need to take'} ${t.title}${dose}`
       : t.kind === 'birthday' ? `Wish ${first1} a happy birthday` : t.kind === 'catchup' ? `Reach out to ${first1}` : t.title;
-    const ok = await push(env, { to: uid, tag: `task-${t.id}`, title, message: `${{ habit: 'Habit', med: 'Medication', birthday: 'Birthday', pdate: 'Important date', catchup: 'Catch up' }[t.kind] || 'Task'} · ${when}`, priority: 4 });
+    const ok = await push(env, { to: uid, tag: `task-${t.id}`, title, message: `${{ habit: 'Routine', med: 'Medication', birthday: 'Birthday', pdate: 'Important date', catchup: 'Catch up' }[t.kind] || 'Task'} · ${when}`, priority: 4 });
     if (ok) {
       await env.DB.prepare('INSERT INTO task_nags (key, last_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET last_at = excluded.last_at, count = task_nags.count + 1').bind(key, now.toISOString()).run();
       sent.push(key);
@@ -1649,7 +1649,7 @@ async function sendWrapUp(env, tz, local, uid = 1) {
   const lines = [`${done.n} done today`];
   if (left.n) lines.push(`${left.n} still open: tap to move ${left.n === 1 ? 'it' : 'them'} to tomorrow`);
   else lines.push('Nothing left over. Nice.');
-  if (habits.n) lines.push(`Habits: ${habitDone.n} of ${habits.n}`);
+  if (habits.n) lines.push(`Routines: ${habitDone.n} of ${habits.n}`);
   await push(env, { to: uid, title: 'Evening wrap-up', message: lines.join('\n'), priority: 2 });
 }
 

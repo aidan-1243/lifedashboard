@@ -694,7 +694,7 @@ import * as TK from './tasks.js';
   const taskLog = (t) => (data.task_log || []).filter((l) => l.task_id === t.id);
   const TASK_MAIN = { habit: 'Done', task: 'Done', med: 'Taken', birthday: 'Wished them', pdate: 'Done', catchup: 'Talked' };
   const TASK_ICON = { habit: 'check', task: 'check', med: 'pill', birthday: 'balloon', pdate: 'heart', catchup: 'chat' };
-  const TASK_NOUN = { habit: 'habit', task: 'task', med: 'medication', birthday: 'birthday', pdate: 'date', catchup: 'catch-up' };
+  const TASK_NOUN = { habit: 'routine', task: 'task', med: 'medication', birthday: 'birthday', pdate: 'date', catchup: 'catch-up' };
   const PEOPLE_KINDS = ['birthday', 'pdate', 'catchup'];
   // Catch-ups float: due N days after you last talked. Streak = talks in a row, each within
   // the check-in window (plus 3 days' grace) of the one before, and the latest one still current.
@@ -950,10 +950,10 @@ import * as TK from './tasks.js';
     const rows = myHabits().map((t) => { const s = streakOf(t);
       return `<li class="row"><button type="button" class="row-main" data-hopen="${t.id}"><div class="t">${esc(t.title)}</div><div class="meta">${esc(TK.describeRepeat(t))}${t.nag ? ` · ${esc(TK.describeNag(t))}` : ''} · best ${s.best}</div></button>${flame(s.current)}</li>`; }).join('');
     sheet.innerHTML = `<form method="dialog">
-      <h3>Habits</h3>
+      <h3>Routines</h3>
       <p class="sub">Things you want to keep up. Tap one on Today to check it off; press and hold it for its streak, history and schedule.</p>
       ${rows ? `<div class="card no-when"><ul class="list">${rows}</ul></div>` : ''}
-      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button><button type="button" class="btn dark" data-hnew="1">Add a habit</button></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button><button type="button" class="btn dark" data-hnew="1">Add a routine</button></div>
     </form>`;
     const form = sheet.querySelector('form');
     form.querySelector('[data-sheet="close"]').onclick = () => sheet.close();
@@ -1452,7 +1452,7 @@ import * as TK from './tasks.js';
     if (dismissed) return '';
     const steps = [
       !data.people.length && ['link', '#settings', 'Import contacts'],
-      !myHabits().length && ['btn', 'edit-habits', 'Add habits'],
+      !myHabits().length && ['btn', 'edit-habits', 'Add routines'],
       !(data.meds || []).length && ['btn', 'med-new', 'Add a medication'],
       !(data.trips || []).length && ['btn', 'trip-new', 'Add a trip'],
       !data.settings.weather_lat && ['link', '#settings', 'Add weather'],
@@ -1737,7 +1737,7 @@ import * as TK from './tasks.js';
       section('Calendar', events.map((e) => eventRow(e, { when: weekday(e.start_at), meta: placeLines(`${esc(new Date(e.start_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))}${e.all_day ? '' : ` · ${esc(fmtTime(e.start_at))}`}`, e) }))),
       section('Trips', trips.map((x) => `<li class="row"><a class="row-main" style="text-decoration:none;color:inherit" href="${esc(x.link || '#')}" target="_blank" rel="noopener"><div class="t">${esc(x.name)}</div><div class="meta">${esc(fmtRange(x.start_date, x.end_date))}</div></a></li>`)),
       section('Medications', meds.map((m) => allRow({ icon: 'pill', cls: 'k-med', title: esc(m.name), meta: esc(describeSchedule(m)), open: `data-act="med-open" data-id="${m.id}"` }))),
-      section('Habits', habits.map((h) => allRow({ icon: 'check', cls: 'k-habit', title: esc(h.title), meta: streakOf(h).current ? `${streakOf(h).current} 🔥` : 'Habit', open: `data-act="task-open" data-id="${h.id}"` }))),
+      section('Routines', habits.map((h) => allRow({ icon: 'check', cls: 'k-habit', title: esc(h.title), meta: streakOf(h).current ? `${streakOf(h).current} 🔥` : 'Routine', open: `data-act="task-open" data-id="${h.id}"` }))),
       section('Home', homes.map((h) => homeRow(h, homeInfo(h)))),
       section('Credits', credits.map(({ c, b }) => allRow({ icon: 'card', cls: 'k-credit', title: esc(b.name), meta: `${esc(rwOwner(c))}'s ${esc(c.name)}`, open: `data-act="rw-ben" data-card="${esc(c.id)}" data-ben="${esc(b.id)}"` }))),
       section('Dinners', dinners.map((t) => allRow({ when: shortDate(t.date), icon: 'fork', cls: 'k-meal', title: esc(t.title), open: `data-act="meal-open" data-date="${t.date}"` }))),
@@ -1753,7 +1753,7 @@ import * as TK from './tasks.js';
   }
 
   // All: every kind of task in one place, filtered by type (and by area for everyday tasks)
-  const ALL_TYPES = [['all', 'All'], ['tasks', 'Tasks'], ['habits', 'Habits'], ['meds', 'Medications'], ['home', 'Home'], ['people', 'People'], ['credits', 'Credits'], ['dinners', 'Dinners']];
+  const ALL_TYPES = [['all', 'All'], ['tasks', 'Tasks'], ['habits', 'Routines'], ['meds', 'Medications'], ['home', 'Home'], ['people', 'People'], ['credits', 'Credits'], ['dinners', 'Dinners']];
   function allRow({ when = '', icon, cls = '', title, meta = '', open }) {
     return `<li class="row"><span class="when">${whenHtml(when)}</span>${kindMark(icon, cls)}<button type="button" class="row-main" ${open}><div class="t t2">${title}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</button></li>`;
   }
@@ -1773,7 +1773,7 @@ import * as TK from './tasks.js';
     }
     if (want('habits')) {
       const hs = myHabits();
-      out.push(section(`Habits <span class="n">${hs.length}</span>`, hs.map((t) => { const s2 = streakOf(t); return allRow({ icon: 'check', cls: 'k-habit', title: esc(t.title), meta: [esc(TK.describeRepeat(t)), s2.current ? `${s2.current} 🔥` : '', s2.best > s2.current ? `best ${s2.best}` : ''].filter(Boolean).join(' · '), open: `data-act="task-open" data-id="${t.id}"` }); }), type === 'habits' ? 'No habits yet. Add one in Settings.' : null, { key: 'all-habits' }));
+      out.push(section(`Routines <span class="n">${hs.length}</span>`, hs.map((t) => { const s2 = streakOf(t); return allRow({ icon: 'check', cls: 'k-habit', title: esc(t.title), meta: [esc(TK.describeRepeat(t)), s2.current ? `${s2.current} 🔥` : '', s2.best > s2.current ? `best ${s2.best}` : ''].filter(Boolean).join(' · '), open: `data-act="task-open" data-id="${t.id}"` }); }), type === 'habits' ? 'No habits yet. Add one in Settings.' : null, { key: 'all-habits' }));
     }
     if (want('meds')) {
       const ms = data.meds || [];
@@ -1903,9 +1903,9 @@ import * as TK from './tasks.js';
         <p>${(() => { const t = window.lifeTheme && window.lifeTheme.today; if (!t) return 'Colors switch at sunrise and sunset.'; const f = (d) => fmtTime(d.toISOString()); return `Night colors start at sunset (${f(t.set)} today) and day colors return at sunrise (${f(t.rise)}).${window.lifeTheme.hasLocation() ? '' : ' Add your weather location for exact times; until then it uses 7a and 7p.'}`; })()}</p>
       </div>
       <div class="setting">
-        <strong>Habits</strong>
+        <strong>Routines</strong>
         <p>${myHabits().length ? esc(myHabits().map((h) => h.title).join(', ')) : 'None yet. Add a few small daily things to check off on Today.'}</p>
-        <div class="btns"><button type="button" class="btn ghost" data-act="edit-habits">${myHabits().length ? 'Edit habits' : 'Add habits'}</button></div>
+        <div class="btns"><button type="button" class="btn ghost" data-act="edit-habits">${myHabits().length ? 'Edit routines' : 'Add routines'}</button></div>
       </div>
       <div class="setting">
         <strong>Medications</strong>
@@ -2901,7 +2901,7 @@ import * as TK from './tasks.js';
 
   // The + button opens an Add menu (the tab bar stays put): pick what to add, or type a quick task.
   const capClose = () => { capForm.classList.add('collapsed'); capInput.value = ''; parsedEl.innerHTML = ''; capInput.blur(); };
-  const ADD_KINDS = [['task', 'Task', 'check', 'k-task'], ['home', 'Home', 'home', 'k-home'], ['habit', 'Habit', 'repeat', 'k-habit'],
+  const ADD_KINDS = [['task', 'Task', 'check', 'k-task'], ['home', 'Home', 'home', 'k-home'], ['habit', 'Routine', 'repeat', 'k-habit'],
     ['med', 'Medication', 'pill', 'k-med'], ['person', 'Person', 'people', 'k-people'], ['credit', 'Credit', 'card', 'k-credit']];
   function openAddMenu() {
     sheet.innerHTML = `<form method="dialog" class="add-menu">
