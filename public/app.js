@@ -2438,7 +2438,7 @@ import * as TK from './tasks.js';
     const count = (t) => { const until = daysBetween(today, parseDay(t.start_date)); return until > 0 ? [until, until === 1 ? 'day' : 'days'] : [`Day ${daysBetween(parseDay(t.start_date), today) + 1}`, 'of the trip']; };
     const [t0, ...tRest] = trips;
     const nights = Array.from({ length: 7 }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() + i); return d; });
-    const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 4);
+    const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 3);
     const hWhen = (k) => (k < 0 ? `${-k} day${k === -1 ? '' : 's'} late` : k === 0 ? 'Today' : weekday(new Date(+today + k * DAY)));
     return `<div class="dsp">
       <div class="dsp-l">
