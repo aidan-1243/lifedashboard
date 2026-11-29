@@ -2438,17 +2438,16 @@ import * as TK from './tasks.js';
     const count = (t) => { const until = daysBetween(today, parseDay(t.start_date)); return until > 0 ? [until, until === 1 ? 'day' : 'days'] : [`Day ${daysBetween(parseDay(t.start_date), today) + 1}`, 'of the trip']; };
     const [t0, ...tRest] = trips;
     const nights = Array.from({ length: 7 }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() + i); return d; });
-    const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 5);
+    const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 4);
     const hWhen = (k) => (k < 0 ? `${-k} day${k === -1 ? '' : 's'} late` : k === 0 ? 'Today' : weekday(new Date(+today + k * DAY)));
     return `<div class="dsp">
       <div class="dsp-l">
         <div class="dsp-top"><span>${esc(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span>${weather && weather.now ? `<span class="dsp-w">${weatherIcon(weather.now.text)}${esc(weather.now.temp)}° · ${esc(weather.now.text)}</span>` : ''}</div>
-        <div class="dsp-clock">${esc(now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''))}</div>
         <div class="dsp-lb">Up next</div>
         ${up ? `<button type="button" class="dsp-next" data-act="event" data-id="${up.id}"><span class="dsp-big">${esc(up.title)}</span><span class="dsp-sub">${esc(fmtTime(up.start_at))} · ${esc(inTxt(new Date(up.start_at)))}</span></button>` : '<div class="dsp-sub">Nothing on the shared calendar this week</div>'}
         ${t0 ? `<div class="dsp-trips"><div class="dsp-lb">Trips</div>
           <button type="button" class="dsp-trip" data-act="trip-group" data-id="${t0.id}">${kindMark('suitcase', 'k-trip')}<span class="dsp-tn"><b>${esc(t0.name)}</b><span>${span(t0)}</span></span><span class="dsp-tc"><b>${count(t0)[0]}</b><span>${count(t0)[1]}</span></span></button>
-          ${tRest.map((t) => `<button type="button" class="dsp-row" data-act="trip-group" data-id="${t.id}"><span class="t">${esc(t.name)}</span><span class="m">${span(t)} · ${count(t).join(' ')}</span></button>`).join('')}</div>` : ''}
+          ${tRest.map((t) => `<button type="button" class="dsp-row" data-act="trip-group" data-id="${t.id}"><span class="t">${esc(t.name)}</span><span class="m">${count(t).join(' ')}</span></button>`).join('')}</div>` : ''}
       </div>
       <div class="dsp-r">
         <div class="dsp-lb">Dinners this week</div>
