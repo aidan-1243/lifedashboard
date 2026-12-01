@@ -518,8 +518,8 @@ import * as TK from './tasks.js';
       if (isToday) for (const t of showsAll().filter(showMine)) {
         const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date && epDay(x) === D);
         if (!e) continue;
-        const timed = e.time && e.stamp;
-        out.push({ k: 'show', at: timed ? Date.parse(e.stamp) : null, html: trow({ when: timed ? fmtShortTime(e.stamp) : '', icon: 'tv', cls: 'k-show', title: esc(t.title),
+        const timed = epTimed(e);
+        out.push({ k: 'show', at: timed ? Date.parse(epWatch(e)) : null, html: trow({ when: timed ? fmtShortTime(epWatch(e)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title),
           meta: esc([epCode(e), showSvc(d)].filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` }) });
       }
       // Birthdays and important dates (checked off = gone)
@@ -1114,15 +1114,17 @@ import * as TK from './tasks.js';
   const showMine = (t) => [0, null, undefined, data.me && data.me.id].includes(t.remind_to);
   const showSvc = (d) => d.watch_on || d.service || '';
   // Timed episodes use your local day and time (TVmaze dates are the network's, usually Eastern)
+  // and are shown 15 minutes after air time, to skip the ads (matches the reminder; see SHOW_DELAY_MS in the worker)
   const epTimed = (e) => !!(e && e.time && e.stamp);
-  const epDay = (e) => (epTimed(e) ? ymd(new Date(e.stamp)) : e.date);
+  const epWatch = (e) => new Date(Date.parse(e.stamp) + 15 * 60000).toISOString();
+  const epDay = (e) => (epTimed(e) ? ymd(new Date(epWatch(e))) : e.date);
   const epCode = (e) => (e.number === 1 ? `Season ${e.season} premiere` : `S${e.season}E${e.number}`);
   const showState = (t) => { const d = t.details || {}; return d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
-  const epWhen = (e) => `${parseDay(epDay(e)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${epTimed(e) ? ` at ${fmtTime(e.stamp)}` : ''}`;
+  const epWhen = (e) => `${parseDay(epDay(e)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${epTimed(e) ? ` at ${fmtTime(epWatch(e))} (airs ${fmtTime(e.stamp)})` : ''}`;
   const monthYear = (ymd) => parseDay(ymd).toLocaleDateString([], { month: 'short', year: 'numeric' });
   function showRow(t) {
     const d = t.details || {}, st = showState(t);
-    const meta = st === 'airing' || st === 'back' ? [epTimed(d.next) ? fmtTime(d.next.stamp) : '', epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
+    const meta = st === 'airing' || st === 'back' ? [epTimed(d.next) ? fmtTime(epWatch(d.next)) : '', epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
       : [showSvc(d), d.prev && d.prev.date ? `last aired ${monthYear(d.prev.date)}` : 'no date yet'];
     return allRow({ when: d.next && d.next.date ? shortDate(epDay(d.next)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
   }
@@ -1178,7 +1180,7 @@ import * as TK from './tasks.js';
       <div class="tk-group">
         <label class="tk-row"><span>Remind</span><select name="remind">${opt([['episode', 'Every episode'], ['premiere', 'Season premieres only'], ['off', 'Off']], d.remind || 'episode')}</select></label>
         ${users.length > 1 ? `<label class="tk-row"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? 0)}</select></label>` : ''}
-        <p class="hint tk-hint">At air time, or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends.</p>
+        <p class="hint tk-hint">15 minutes after air time (to skip the ads), or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends.</p>
       </div>
       <p class="hint">Schedule from TVmaze, checked every few hours.</p>
       <div class="actions"><button type="button" class="btn danger" data-s="del">Remove</button><span class="grow"></span>

@@ -1655,6 +1655,7 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
 // details: { tvmaze, service, watch_on, status, next, prev, remind: episode | premiere | off, checked_at }
 // next / prev: { date, time, stamp, season, number }. remind_to: user id, 0 = both of you.
 const TVMAZE = 'https://api.tvmaze.com';
+const SHOW_DELAY_MS = 15 * 60000; // start watching 15 minutes in to skip the ads (timed TV only; streaming has none)
 const tvGet = async (path) => { const r = await fetch(TVMAZE + path, { headers: { 'user-agent': 'life-dashboard' } }); if (!r.ok) throw new Error(`TVmaze ${r.status}`); return r.json(); };
 const tvService = (s) => (s.webChannel || s.network || {}).name || null;
 const tvEp = (e) => (e ? { date: e.airdate || null, time: e.airtime || null, stamp: e.airstamp || null, season: e.season, number: e.number } : null);
@@ -1704,12 +1705,13 @@ async function sendShowReminders(env, local, quiet, now, uid) {
     for (const e of [d.prev, d.next]) {
       if (!e || !e.date || (d.remind === 'premiere' && e.number !== 1)) continue;
       const timed = e.time && e.stamp;
-      if (timed ? !(now >= Date.parse(e.stamp) && now - Date.parse(e.stamp) < 86400000) : e.date !== local.date) continue;
+      const at = timed && Date.parse(e.stamp) + SHOW_DELAY_MS;
+      if (timed ? !(now >= at && now - at < 86400000) : e.date !== local.date) continue;
       const key = `show:${row.id}:${e.season}x${e.number}:${uid}`;
       if (await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first()) continue;
       const svc = d.watch_on || d.service;
       const what = e.number === 1 ? `Season ${e.season} premiere` : `New episode (S${e.season}E${e.number})`;
-      if (await push(env, { to: uid, tag: `show-${row.id}`, title: row.title, message: `${what} ${timed ? 'starts now' : 'is out today'}${svc ? ` · ${svc}` : ''}`, priority: 3, click: `${env.PUBLIC_URL}/#today` })) {
+      if (await push(env, { to: uid, tag: `show-${row.id}`, title: row.title, message: `${what} ${timed ? 'is ready to watch' : 'is out today'}${svc ? ` · ${svc}` : ''}`, priority: 3, click: `${env.PUBLIC_URL}/#today` })) {
         await env.DB.prepare('INSERT OR IGNORE INTO home_nags (key, last_at) VALUES (?, ?)').bind(key, now.toISOString()).run();
         sent.push(key);
       }
