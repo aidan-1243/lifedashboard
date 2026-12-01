@@ -1397,6 +1397,7 @@ import * as TK from './tasks.js';
       <div class="lbl">Schedule</div>
       <div class="tk-group">
         <label class="tk-row"><span>${kindMark('repeat')} Repeat</span><select name="freq">${opt(HOME_FREQS.map((x) => [x, x]), t.freq || 'Annual')}</select></label>
+        <label class="tk-row tk-sub" data-hf="dow"><span>On</span><select name="dow">${opt([['', 'Any day'], ...WEEKDAY_NAMES.map((d, k) => [k, d])], t.dow ?? '')}</select></label>
         <label class="tk-row tk-sub" data-hf="start"><span>Starting</span><select name="start">${opt(Array.from({ length: 12 }, (_, k) => [k + 1, new Date(2000, k, 1).toLocaleDateString([], { month: 'long' })]), startMonth)}</select></label>
         <label class="tk-row tk-sub" data-hf="date"><span>${kindMark('calendar')} Due</span><input type="date" name="due" value="${esc(/-/.test(t.months || '') ? t.months : '')}"></label>
       </div>
@@ -1406,7 +1407,8 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-sub" data-hr="on"><span>How often</span><select name="remind">${opt([['hourly', 'Hourly (once due)'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']], remind === 'none' ? 'daily' : remind)}</select></label>
         <label class="tk-row tk-sub" data-hr="dow"><span>On</span><select name="remind_dow">${opt(WEEKDAY_NAMES.map((d, k) => [k, d]), t.remind_dow ?? 1)}</select></label>
         <label class="tk-row tk-sub" data-hr="dom"><span>On the</span><select name="remind_dom">${opt(Array.from({ length: 31 }, (_, k) => [k + 1, ORDINAL(k + 1)]), t.remind_dom || 1)}</select></label>
-        <label class="tk-row tk-sub" data-hr="time"><span>At</span><input type="time" name="remind_time" value="${esc(t.remind_time || '09:00')}"></label>
+        <label class="tk-row tk-sub" data-hr="time"><span data-hr-at>At</span><input type="time" name="remind_time" value="${esc(t.remind_time || '09:00')}"></label>
+        <label class="tk-row tk-sub" data-hr="end"><span>Until</span><input type="time" name="remind_end" value="${esc(t.remind_end || '')}"></label>
         ${users.length > 1 ? `<label class="tk-row" data-hr="on"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], remind !== 'none' ? (t.remind_to ?? 0) : data.me.id)}</select></label>` : ''}
         <p class="hint tk-hint" data-hr="on">Only while it's on the To do list (due this month or overdue); stops once it's done.</p>
       </div>
@@ -1427,11 +1429,14 @@ import * as TK from './tasks.js';
       const f = form.freq.value;
       form.querySelector('[data-hf="start"]').hidden = ['Weekly', 'Monthly', 'One-time'].includes(f);
       form.querySelector('[data-hf="date"]').hidden = f !== 'One-time';
+      form.querySelector('[data-hf="dow"]').hidden = f !== 'Weekly';
       const on = form.nag.checked, r = form.remind.value;
       form.querySelectorAll('[data-hr="on"]').forEach((el) => { el.hidden = !on; });
       form.querySelector('[data-hr="dow"]').hidden = !on || r !== 'weekly';
       form.querySelector('[data-hr="dom"]').hidden = !on || r !== 'monthly';
-      form.querySelector('[data-hr="time"]').hidden = !on || r === 'hourly';
+      form.querySelector('[data-hr="time"]').hidden = !on;
+      form.querySelector('[data-hr="end"]').hidden = !on || r !== 'hourly';
+      form.querySelector('[data-hr-at]').textContent = r === 'hourly' ? 'From' : 'At';
     };
     form.addEventListener('change', (e) => { if (['freq', 'nag', 'remind'].includes(e.target.name)) showFor(); });
     showFor();
@@ -1454,6 +1459,7 @@ import * as TK from './tasks.js';
       const body = { name: f.get('name').trim(), room: f.get('room').trim() || 'Whole Home', who: f.get('who').trim(), type: f.get('type'), freq,
         months: freq === 'One-time' ? (f.get('due') || todayYmd()) : monthsFor(freq, +f.get('start')), est: f.get('est').trim(), notes: f.get('notes').trim(),
         remind: form.nag.checked ? f.get('remind') : 'none', remind_time: f.get('remind_time') || '09:00', remind_dow: +f.get('remind_dow'), remind_dom: +f.get('remind_dom'),
+        dow: freq === 'Weekly' && f.get('dow') !== '' ? +f.get('dow') : null, remind_end: f.get('remind_end') || null,
         remind_to: f.has('remind_to') ? +f.get('remind_to') : (data.me ? data.me.id : 0) };
       if (!body.name) { toast('Give it a name'); return; }
       try {

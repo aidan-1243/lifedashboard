@@ -601,6 +601,8 @@ async function handleApi(req, env, url, ctx, uid) {
     // Reminders (see sendHomeReminders)
     if ('remind' in b) out.remind = ['none', 'hourly', 'daily', 'weekly', 'monthly'].includes(b.remind) ? b.remind : 'none';
     if ('remind_time' in b) out.remind_time = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.remind_time || '') ? b.remind_time : null;
+    if ('remind_end' in b) out.remind_end = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.remind_end || '') ? b.remind_end : null;
+    if ('dow' in b) out.dow = b.dow === null || b.dow === '' ? null : Math.min(6, Math.max(0, Math.round(+b.dow) || 0));
     if ('remind_dow' in b) out.remind_dow = b.remind_dow === null || b.remind_dow === '' ? null : Math.min(6, Math.max(0, Math.round(+b.remind_dow) || 0));
     if ('remind_dom' in b) out.remind_dom = b.remind_dom === null || b.remind_dom === '' ? null : Math.min(31, Math.max(1, Math.round(+b.remind_dom) || 1));
     if ('remind_to' in b) out.remind_to = Math.max(0, Math.round(+b.remind_to) || 0);
@@ -1291,7 +1293,7 @@ async function loadHome(env) {
     const d = r.details ? JSON.parse(r.details) : {};
     return { id: r.id, lib_key: d.lib_key || null, name: r.title, room: d.room || null, type: d.type || null, freq: d.freq || 'Annual', months: d.months || '*',
       who: d.who || null, est: d.est || null, first_due: d.first_due || null, notes: d.notes || null, snooze_until: d.snooze || null, hidden: r.archived,
-      remind: r.nag ? r.nag_mode : 'none', remind_time: r.nag_time, remind_dow: r.nag_dow, remind_dom: d.remind_dom ?? null, remind_to: r.remind_to ?? 0 };
+      remind: r.nag ? r.nag_mode : 'none', remind_time: r.nag_time, remind_dow: r.nag_dow, dow: d.dow ?? null, remind_end: d.remind_end || null, remind_dom: d.remind_dom ?? null, remind_to: r.remind_to ?? 0 };
   });
   const { results: logs } = await env.DB.prepare(`SELECT l.id, l.task_id, l.occ AS date, CASE WHEN l.status = 'skipped' THEN 1 ELSE 0 END AS skipped
     FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.kind = 'home' ORDER BY l.occ DESC`).all();
@@ -1304,7 +1306,7 @@ async function saveHomeTask(env, id, f, uid) {
   const cur = id ? await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first() : null;
   const d = { ...(cur && cur.details ? JSON.parse(cur.details) : {}) };
   for (const [k, col] of [['room', 'room'], ['type', 'type'], ['who', 'who'], ['est', 'est'], ['notes', 'notes'], ['freq', 'freq'], ['months', 'months'],
-    ['first_due', 'first_due'], ['snooze_until', 'snooze'], ['remind_dom', 'remind_dom']]) if (k in f) d[col] = f[k];
+    ['first_due', 'first_due'], ['snooze_until', 'snooze'], ['remind_dom', 'remind_dom'], ['dow', 'dow'], ['remind_end', 'remind_end']]) if (k in f) d[col] = f[k];
   const row = { details: JSON.stringify(d) };
   if ('name' in f) row.title = f.name;
   if ('hidden' in f) row.archived = f.hidden;
@@ -1583,7 +1585,7 @@ async function ensureBackupReminder(env, tz, local, uid, s) {
 
 // ---------- Home reminders ----------
 // Only while a task is on the Home "To do" list (due this month or overdue; not done or snoozed).
-//   hourly: from its due day on, every hour outside quiet hours
+//   hourly: from its due day on, every hour between its From and Until times (and outside quiet hours)
 //   daily / weekly / monthly: once at the time you picked (on the weekday / date you picked)
 async function sendHomeReminders(env, tz, local, quiet, now, uid) {
   const home = await loadHome(env);
@@ -1599,6 +1601,9 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
     let key;
     if (t.remind === 'hourly') {
       if (d.k > 0 || quiet) continue;
+      const hm = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+      if (t.remind_time && minutesNow < hm(t.remind_time)) continue; // "from"
+      if (t.remind_end && minutesNow >= hm(t.remind_end)) continue; // "until"
       key = `home:${t.id}:${uid}:hourly`;
       const nag = await env.DB.prepare('SELECT last_at FROM home_nags WHERE key = ?').bind(key).first();
       if (nag && (now - Date.parse(nag.last_at)) / 60000 < 58) continue;

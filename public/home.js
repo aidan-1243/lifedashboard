@@ -33,9 +33,13 @@ export function homeDue(task, last, todayStr) {
   if (f === 'One-time') {
     if (last) return { k: 99999, due: null, completed: true, label: 'Completed', cls: 'ok' };
     due = parse(task.months);
+  } else if (f === 'Weekly' && task.dow != null && last) {
+    // A set weekday: the next one after the week you did it (done a day or two early or late still counts for that week)
+    const base = addDays(parse(last), 7);
+    due = addDays(base, ((task.dow - base.getUTCDay() + 10) % 7) - 3);
   } else if (last) due = f === 'Weekly' ? addDays(parse(last), 7) : addMonths(parse(last), STEP_MONTHS[f] || 12);
   else if (task.first_due) due = parse(task.first_due);
-  else if (f === 'Weekly') due = addDays(today, (7 - today.getUTCDay()) % 7);
+  else if (f === 'Weekly') due = addDays(today, ((task.dow ?? 0) - today.getUTCDay() + 7) % 7);
   else if (f === 'Monthly') due = endOfMonth(today.getUTCFullYear(), cm);
   else {
     const ms = task.months === '*' ? [cm] : String(task.months).split(',').map(Number).sort((a, b) => a - b);
