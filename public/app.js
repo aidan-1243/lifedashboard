@@ -358,6 +358,7 @@ import * as TK from './tasks.js';
     repeat: '<path d="M4 9a5 5 0 0 1 5-5h9l-3-3M20 15a5 5 0 0 1-5 5H6l3 3"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
     card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+    tv: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 3l4 4 4-4"/>',
   };
   const kindMark = (k, cls = '') => `<span class="evmark ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${KIND_ICONS[k]}</svg></span>`;
 
@@ -510,6 +511,14 @@ import * as TK from './tasks.js';
         out.push({ k: 'home', at: null, html: trow({ icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${esc(t.room || '')}${t.est ? ` · ${esc(t.est)}` : ''}`,
           open: `data-act="home-open" data-id="${t.id}"`, done: { attrs: `data-act="home-done" data-id="${t.id}"`, label: `Done: ${t.name}` },
           later: isToday ? { attrs: `data-act="home-week" data-id="${t.id}"`, label: 'Next week' } : null }) });
+      }
+      // TV: today's new episodes (not on later days)
+      if (isToday) for (const t of showsAll().filter(showMine)) {
+        const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date === D);
+        if (!e) continue;
+        const timed = e.time && e.stamp;
+        out.push({ k: 'show', at: timed ? Date.parse(e.stamp) : null, html: trow({ when: timed ? fmtShortTime(e.stamp) : '', icon: 'tv', cls: 'k-show', title: esc(t.title),
+          meta: esc([epCode(e), showSvc(d)].filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` }) });
       }
       // Birthdays and important dates (checked off = gone)
       for (const t of peopleTasks.filter((t) => TK.isDueOn(t, D))) {
@@ -1094,6 +1103,93 @@ import * as TK from './tasks.js';
         setTimeout(() => { ui.mealSaved = null; }, 1500);
         toast('Saved');
       } catch (err) { toast(err.message); }
+    };
+    showSheet();
+  }
+
+  // ---------- TV shows (kind 'show'; the server keeps their schedule current from TVmaze) ----------
+  const showsAll = () => (data.tasks || []).filter((t) => t.kind === 'show' && !t.archived);
+  const showMine = (t) => [0, null, undefined, data.me && data.me.id].includes(t.remind_to);
+  const showSvc = (d) => d.watch_on || d.service || '';
+  const epCode = (e) => (e.number === 1 ? `Season ${e.season} premiere` : `S${e.season}E${e.number}`);
+  const showState = (t) => { const d = t.details || {}; return d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
+  const epWhen = (e) => `${parseDay(e.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${e.time && e.stamp ? ` at ${fmtTime(e.stamp)}` : ''}`;
+  const monthYear = (ymd) => parseDay(ymd).toLocaleDateString([], { month: 'short', year: 'numeric' });
+  function showRow(t) {
+    const d = t.details || {}, st = showState(t);
+    const meta = st === 'airing' || st === 'back' ? [epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
+      : [showSvc(d), d.prev && d.prev.date ? `last aired ${monthYear(d.prev.date)}` : 'no date yet'];
+    return allRow({ when: d.next && d.next.date ? shortDate(d.next.date) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
+  }
+  function showSections(type) {
+    const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
+    const add = { add: 'show-new', addLabel: 'Add a show' };
+    if (type !== 'shows' || !ss.length) return section(`Shows <span class="n">${ss.length}</span>`, ss.map(showRow), type === 'shows' ? 'No shows yet. Tap + to add one.' : null, type === 'shows' ? add : { key: 'all-shows', ...add });
+    return [['airing', 'Airing now'], ['back', 'Coming back'], ['waiting', 'Waiting on renewal'], ['ended', 'Ended']].map(([k, label]) => [label, ss.filter((t) => showState(t) === k)])
+      .filter(([, xs]) => xs.length).map(([label, xs], n) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null, n === 0 ? add : {})).join('');
+  }
+  function openShowSearch() {
+    sheet.innerHTML = `<form method="dialog" class="tk-sheet">
+      <div class="tk-head"><span class="tk-icon">${kindMark('tv', 'k-show')}</span><div class="tk-title"><h3>Add a show</h3></div></div>
+      <input class="search" name="q" type="search" placeholder="Search TV shows" aria-label="Search TV shows" autocomplete="off">
+      <div class="card no-when"><ul class="list" data-results></ul></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
+    </form>`;
+    const form = sheet.querySelector('form'), box = form.querySelector('[data-results]');
+    const note = (msg) => `<li class="row"><div class="meta" style="padding:12px 4px">${esc(msg)}</div></li>`;
+    let timer, seq = 0;
+    const run = async () => {
+      const q = form.q.value.trim(), my = ++seq;
+      if (!q) { box.innerHTML = ''; return; }
+      try {
+        const rs = await api(`/api/shows/search?q=${encodeURIComponent(q)}`);
+        if (my !== seq) return;
+        box.innerHTML = rs.map((r) => `<li class="row"><button type="button" class="row-main" data-pick="${r.id}" data-name="${esc(r.name)}"><div class="t">${esc(r.name)}${r.year ? ` <span class="tdim">${esc(r.year)}</span>` : ''}</div><div class="meta">${esc([r.service, r.status === 'Ended' ? 'Ended' : ''].filter(Boolean).join(' · '))}</div></button></li>`).join('') || note('No matches.');
+      } catch (err) { box.innerHTML = note(err.message); }
+    };
+    form.q.oninput = () => { sheet.dataset.dirty = ''; clearTimeout(timer); timer = setTimeout(run, 300); };
+    form.onsubmit = (e) => { e.preventDefault(); run(); };
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      try { const t = await api('/api/shows', { body: { tvmaze: +b.dataset.pick, title: b.dataset.name } }); sheet.close(); await refresh(); toast(`Added ${t.title}`); } catch (err) { toast(err.message); }
+    };
+    showSheet();
+  }
+  function openShow(t) {
+    if (!t) return;
+    const d = t.details || {}, st = showState(t), users = data.users || [];
+    const opt = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${String(sel) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    const status = st === 'airing' ? `Next: ${epWhen(d.next)}` : st === 'back' ? `Season ${d.next.season} starts ${epWhen(d.next)}` : st === 'ended' ? 'Ended'
+      : `Waiting on renewal${d.prev && d.prev.date ? ` · last aired ${monthYear(d.prev.date)}` : ''}`;
+    sheet.innerHTML = `<form method="dialog" class="tk-sheet">
+      <div class="tk-head"><span class="tk-icon">${kindMark('tv', 'k-show')}</span><div class="tk-title"><h3>${esc(t.title)}</h3><p class="sub">${esc(status)}</p></div></div>
+      <div class="lbl">Details</div>
+      <div class="tk-group">
+        <label class="tk-row tk-in"><span>Watch on</span><input name="watch_on" value="${esc(d.watch_on || '')}" maxlength="40" placeholder="${esc(d.service || 'Netflix')}"></label>
+        ${d.prev && d.prev.date ? `<div class="tk-row"><span>Last episode</span><span class="meta">${esc(`S${d.prev.season}E${d.prev.number} · ${parseDay(d.prev.date).toLocaleDateString([], { month: 'short', day: 'numeric' })}`)}</span></div>` : ''}
+      </div>
+      <div class="lbl">Reminders</div>
+      <div class="tk-group">
+        <label class="tk-row"><span>Remind</span><select name="remind">${opt([['episode', 'Every episode'], ['premiere', 'Season premieres only'], ['off', 'Off']], d.remind || 'episode')}</select></label>
+        ${users.length > 1 ? `<label class="tk-row"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? 0)}</select></label>` : ''}
+        <p class="hint tk-hint">At air time, or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends.</p>
+      </div>
+      <p class="hint">Schedule from TVmaze, checked every few hours.</p>
+      <div class="actions"><button type="button" class="btn danger" data-s="del">Remove</button><span class="grow"></span>
+        <button type="button" class="btn ghost" data-sheet="close">Close</button><button type="submit" class="btn dark">Save</button></div>
+    </form>`;
+    const form = sheet.querySelector('form');
+    form.querySelector('[data-s="del"]').onclick = async () => {
+      if (!confirm(`Remove ${t.title}?`)) return;
+      try { await api(`/api/tasks/${t.id}`, { method: 'DELETE' }); sheet.close(); await refresh(); toast('Removed'); } catch (err) { toast(err.message); }
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const body = { details: { ...d, watch_on: f.get('watch_on').trim() || null, remind: f.get('remind') } };
+      if (f.has('remind_to')) body.remind_to = +f.get('remind_to');
+      try { await api(`/api/tasks/${t.id}`, { method: 'PATCH', body }); sheet.close(); await refresh(); toast('Saved'); } catch (err) { toast(err.message); }
     };
     showSheet();
   }
@@ -1786,7 +1882,7 @@ import * as TK from './tasks.js';
   }
 
   // All: every kind of task in one place, filtered by type (and by area for everyday tasks)
-  const ALL_TYPES = [['all', 'All'], ['tasks', 'Tasks'], ['habits', 'Routines'], ['meds', 'Medications'], ['home', 'Home'], ['people', 'People'], ['credits', 'Credits'], ['dinners', 'Dinners']];
+  const ALL_TYPES = [['all', 'All'], ['tasks', 'Tasks'], ['habits', 'Routines'], ['meds', 'Medications'], ['home', 'Home'], ['people', 'People'], ['credits', 'Credits'], ['dinners', 'Dinners'], ['shows', 'Shows']];
   function allRow({ when = '', icon, cls = '', title, meta = '', open }) {
     return `<li class="row"><span class="when">${whenHtml(when)}</span>${kindMark(icon, cls)}<button type="button" class="row-main" ${open}><div class="t t2">${title}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</button></li>`;
   }
@@ -1833,6 +1929,7 @@ import * as TK from './tasks.js';
       const ds = (data.meals || []).filter((m) => m.date >= todayYmd()).sort((x, y) => x.date.localeCompare(y.date));
       out.push(section(`Dinners <span class="n">${ds.length}</span>`, ds.map((m) => allRow({ when: shortDate(m.date), icon: 'fork', cls: 'k-meal', title: esc(mealLine(m)), meta: m.notes ? esc(m.notes) : '', open: `data-act="meal-open" data-date="${m.date}"` })), type === 'dinners' ? 'No dinners planned. Tap a night in the planner.' : null, { key: 'all-dinners' }));
     }
+    if (want('shows')) out.push(showSections(type));
     return out.join('');
   }
 
@@ -3315,6 +3412,8 @@ import * as TK from './tasks.js';
       else if (act === 'new-item') openTask({ kind: 'task', date: null });
       else if (act === 'jump') document.getElementById(el.dataset.to)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       else if (act === 'meal-open') openMeal(el.dataset.date);
+      else if (act === 'show-open') openShow((data.tasks || []).find((x) => x.id === id));
+      else if (act === 'show-new') openShowSearch();
       else if (act === 'go-meals') location.hash = '#meals';
       else if (act === 'recent') openRecent();
       else if (act === 'meal-ate') {

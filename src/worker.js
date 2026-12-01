@@ -744,6 +744,21 @@ async function handleApi(req, env, url, ctx, uid) {
     delete out.weather_cache;
     return json(out);
   }
+  // ---------- TV shows (edited through /api/tasks like any task) ----------
+  if (path === '/api/shows/search' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
+    try { return json(q ? await searchShows(q) : []); } catch (e) { return json({ error: `Couldn't reach TVmaze: ${e.message}` }, 502); }
+  }
+  if (path === '/api/shows' && method === 'POST') {
+    const tvmaze = Math.round(+(body && body.tvmaze)) || 0;
+    if (!tvmaze) return json({ error: 'tvmaze id required' }, 400);
+    const dup = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0 AND json_extract(details, '$.tvmaze') = ?").bind(tvmaze).first();
+    if (dup) return json(taskOut(dup));
+    const row = await insertRow(env, 'tasks', { user_id: uid, shared: 1, kind: 'show', title: String(body.title || 'TV show').trim().slice(0, 120), repeat: 'never', created_at: nowIso(),
+      remind_to: body.remind_to == null ? 0 : Math.max(0, Math.round(+body.remind_to) || 0), details: JSON.stringify({ tvmaze, remind: 'episode' }) });
+    try { await refreshShow(env, row); } catch (e) { console.error('show lookup failed', e); }
+    return json(taskOut(await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(row.id).first()), 201);
+  }
   // ---------- Tasks (the one task model; see docs/tasks-design.md) ----------
   if (path === '/api/tasks' && method === 'POST') {
     const data = taskFields(body || {});
@@ -1164,6 +1179,8 @@ async function runCron(env, { force = false, only = null } = {}) {
     try { report.people[u.id] = await runCronFor(env, u.id, { force, tz, now, local }); }
     catch (err) { console.error('cron failed for user', u.id, err); report.people[u.id] = { error: String((err && err.message) || err) }; }
   }
+  // After reminders, so an episode that just aired still gets its ping before the schedule moves on
+  try { report.shows = await refreshShows(env, users); } catch (err) { console.error('shows refresh failed', err); }
   if (only && report.people[only]) Object.assign(report, report.people[only]);
   return report;
 }
@@ -1191,6 +1208,7 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
   if (uid === 1 && !s.credit_tasks_v1) { await syncCreditTasks(env); await setSetting(env, 'credit_tasks_v1', nowIso(), 1); }
   await ensurePeopleReminders(env, tz, local, uid);
   report.sent.push(...await sendHomeReminders(env, tz, local, quiet, now, uid));
+  report.sent.push(...await sendShowReminders(env, local, quiet, now, uid));
   report.sent.push(...await sendRewardsReminders(env, tz, local, now, uid));
   report.sent.push(...await sendTaskReminders(env, tz, local, quiet, now, uid));
   const wrapHour = s.wrap_hour === '' || s.wrap_hour === undefined ? 21 : +s.wrap_hour;
@@ -1419,7 +1437,7 @@ function taskFields(b) {
   const out = {};
   const hhmm = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null);
   if ('title' in b) out.title = String(b.title || '').trim().slice(0, 120);
-  if ('kind' in b) out.kind = ['task', 'habit', 'med', 'home', 'birthday', 'pdate', 'catchup', 'credit', 'meal'].includes(b.kind) ? b.kind : 'task';
+  if ('kind' in b) out.kind = ['task', 'habit', 'med', 'home', 'birthday', 'pdate', 'catchup', 'credit', 'meal', 'show'].includes(b.kind) ? b.kind : 'task';
   if ('details' in b) out.details = b.details && typeof b.details === 'object' ? JSON.stringify(b.details).slice(0, 4000) : null;
   if ('date' in b) out.date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : null;
   if ('time' in b) out.time = hhmm(b.time);
@@ -1630,6 +1648,73 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
     }
   }
   await env.DB.prepare('DELETE FROM home_nags WHERE last_at < ?').bind(new Date(now.getTime() - 40 * 86400000).toISOString()).run();
+  return sent;
+}
+
+// ---------- TV shows (tasks of kind 'show'; schedules from TVmaze, free and keyless) ----------
+// details: { tvmaze, service, watch_on, status, next, prev, remind: episode | premiere | off, checked_at }
+// next / prev: { date, time, stamp, season, number }. remind_to: user id, 0 = both of you.
+const TVMAZE = 'https://api.tvmaze.com';
+const tvGet = async (path) => { const r = await fetch(TVMAZE + path, { headers: { 'user-agent': 'life-dashboard' } }); if (!r.ok) throw new Error(`TVmaze ${r.status}`); return r.json(); };
+const tvService = (s) => (s.webChannel || s.network || {}).name || null;
+const tvEp = (e) => (e ? { date: e.airdate || null, time: e.airtime || null, stamp: e.airstamp || null, season: e.season, number: e.number } : null);
+async function searchShows(q) {
+  return (await tvGet(`/search/shows?q=${encodeURIComponent(q)}`)).slice(0, 8).map(({ show: s }) => ({ id: s.id, name: s.name, service: tvService(s),
+    country: ((s.network || s.webChannel || {}).country || {}).code || null, status: s.status, year: (s.premiered || '').slice(0, 4) || null }));
+}
+// Fetch one show and save it. Returns [before, after] details.
+async function refreshShow(env, row) {
+  const before = JSON.parse(row.details || '{}');
+  const s = await tvGet(`/shows/${before.tvmaze}?embed[]=nextepisode&embed[]=previousepisode`);
+  const e = s._embedded || {};
+  const after = { ...before, service: tvService(s), status: s.status, next: tvEp(e.nextepisode), prev: tvEp(e.previousepisode), checked_at: nowIso() };
+  await env.DB.prepare('UPDATE tasks SET details = ? WHERE id = ?').bind(JSON.stringify(after), row.id).run();
+  return [before, after];
+}
+const showWho = (t) => (t.remind_to == null ? 0 : t.remind_to);
+// Every 6 hours per show. Tells you when a show you're waiting on gets a date, or ends.
+async function refreshShows(env, users) {
+  const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0").all();
+  const out = [];
+  for (const row of results) {
+    const d = JSON.parse(row.details || '{}');
+    if (!d.tvmaze || (d.checked_at && Date.now() - Date.parse(d.checked_at) < 6 * 3600000)) continue;
+    const [before, after] = await refreshShow(env, row);
+    out.push(row.title);
+    if (!before.checked_at || after.remind === 'off') continue; // first look: nothing to announce
+    const svc = after.watch_on || after.service;
+    let msg = null;
+    if (!before.next && after.next && after.next.date) msg = `${after.next.number === 1 ? `Season ${after.next.season} premieres` : 'New episodes start'} ${fmtShowDate(after.next.date)}${svc ? ` · ${svc}` : ''}`;
+    else if (before.status !== 'Ended' && after.status === 'Ended') msg = 'This show has ended.';
+    if (!msg) continue;
+    for (const u of users) if (showWho(row) === 0 || showWho(row) === u.id) await push(env, { to: u.id, tag: `show-${row.id}`, title: row.title, message: msg, priority: 3, click: `${env.PUBLIC_URL}/#all` });
+  }
+  return out;
+}
+const fmtShowDate = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+// New episode reminders: at air time, or (streaming, no time listed) once your quiet hours end on release day.
+async function sendShowReminders(env, local, quiet, now, uid) {
+  if (quiet) return [];
+  const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0").all();
+  const sent = [];
+  for (const row of results) {
+    const d = JSON.parse(row.details || '{}');
+    if (d.remind === 'off' || (showWho(row) !== 0 && showWho(row) !== uid)) continue;
+    // prev too: the refresh may already have moved past an episode that aired during quiet hours
+    for (const e of [d.prev, d.next]) {
+      if (!e || !e.date || (d.remind === 'premiere' && e.number !== 1)) continue;
+      const timed = e.time && e.stamp;
+      if (timed ? !(now >= Date.parse(e.stamp) && now - Date.parse(e.stamp) < 86400000) : e.date !== local.date) continue;
+      const key = `show:${row.id}:${e.season}x${e.number}:${uid}`;
+      if (await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first()) continue;
+      const svc = d.watch_on || d.service;
+      const what = e.number === 1 ? `Season ${e.season} premiere` : `New episode (S${e.season}E${e.number})`;
+      if (await push(env, { to: uid, tag: `show-${row.id}`, title: row.title, message: `${what} ${timed ? 'starts now' : 'is out today'}${svc ? ` · ${svc}` : ''}`, priority: 3, click: `${env.PUBLIC_URL}/#today` })) {
+        await env.DB.prepare('INSERT OR IGNORE INTO home_nags (key, last_at) VALUES (?, ?)').bind(key, now.toISOString()).run();
+        sent.push(key);
+      }
+    }
+  }
   return sent;
 }
 
