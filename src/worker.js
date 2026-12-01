@@ -593,6 +593,7 @@ async function handleApi(req, env, url, ctx, uid) {
     const out = {};
     const str = (k, n) => { if (k in b) out[k] = b[k] ? String(b[k]).trim().slice(0, n) : null; };
     str('name', 120); str('room', 60); str('type', 40); str('who', 40); str('est', 40); str('notes', 1000);
+    if (out.who && !/^(\d+|either|pro)$/.test(out.who)) out.who = 'either'; // a user id, "either" or "pro"
     if ('freq' in b) out.freq = HOME_FREQS.includes(b.freq) ? b.freq : 'Annual';
     if ('months' in b) out.months = /^(\*|\d{1,2}(,\d{1,2})*|\d{4}-\d{2}-\d{2})$/.test(String(b.months)) ? String(b.months) : '*';
     if ('first_due' in b) out.first_due = /^\d{4}-\d{2}-\d{2}$/.test(b.first_due || '') ? b.first_due : null;
@@ -1598,6 +1599,7 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
   for (const t of tasks) {
     const d = homeDue(t, last[t.id] || null, local.date);
     if (d.completed || d.snoozed || d.k > window) continue;
+    if (t.freq === 'Weekly' && d.k > 0) continue; // weekly tasks: reminders start on the due day, whatever "How often" is
     let key;
     if (t.remind === 'hourly') {
       if (d.k > 0 || quiet) continue;

@@ -1103,12 +1103,15 @@ import * as TK from './tasks.js';
   const homeInfo = (t) => homeDue(t, homeLast(t.id), todayYmd());
   const fmtYmd = (s, opts = { month: 'short', day: 'numeric' }) => parseDay(s).toLocaleDateString([], opts);
 
+  // Who does a Home task: a user id, "either" or "pro". Yours first, then either / pro, then the other person's.
+  const whoRank = (t) => (t.who === String(data.me && data.me.id) ? 0 : !t.who || t.who === 'either' || t.who === 'pro' ? 1 : 2);
+  const whoTag = (t) => (t.who === 'pro' ? 'Pro' : whoRank(t) === 2 ? ((data.users || []).find((u) => String(u.id) === t.who) || {}).name || '' : '');
   const shortDue = (i) => (i.completed ? 'Done' : i.k < 0 ? `${-i.k}d late` : i.k === 0 ? 'Today' : i.k === 1 ? 'Tmrw' : i.k <= 6 ? weekday(parseDay(i.due)) : fmtYmd(i.due));
   // Home row: checkbox, room icon, title (up to 2 lines), and when it's due. Frequency etc. live in the task sheet.
   function homeRow(t, info) {
     const icon = `<span class="ricon sm" title="${esc(t.room || '')}">${roomIcon(t.room)}</span>`;
     const due = `<span class="when hdue ${info.cls}">${info.k < 0 && !info.completed ? '<span class="late">Late</span>' : esc(shortDue(info))}</span>`;
-    const sub = info.k < 0 && !info.completed ? `<span class="late">${-info.k} day${info.k === -1 ? '' : 's'} late</span>` : info.snoozed ? 'Snoozed' : '';
+    const sub = [info.k < 0 && !info.completed ? `<span class="late">${-info.k} day${info.k === -1 ? '' : 's'} late</span>` : info.snoozed ? 'Snoozed' : '', esc(whoTag(t))].filter(Boolean).join(' · ');
     const title = `<div class="t t2">${esc(t.name)}</div>${sub ? `<div class="meta">${sub}</div>` : ''}`;
     if (ui.homeSelect) {
       const on = ui.homeSelect.has(t.id);
@@ -1126,7 +1129,7 @@ import * as TK from './tasks.js';
     const today = todayYmd(), end = daysToMonthEnd(today);
     const all = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) }));
     const inRoom = (x) => !ui.homeRoom || x.t.room === ui.homeRoom;
-    const live = all.filter((x) => !x.i.completed && inRoom(x)).sort((a, b) => a.i.k - b.i.k);
+    const live = all.filter((x) => !x.i.completed && inRoom(x)).sort((a, b) => whoRank(a.t) - whoRank(b.t) || a.i.k - b.i.k);
     const over = live.filter((x) => x.i.k < 0), week = live.filter((x) => x.i.k >= 0 && x.i.k <= 6), later = live.filter((x) => x.i.k > 6 && x.i.k <= end);
     const mins = [...over, ...week, ...later].reduce((n, x) => n + minutesOf(x.t.est), 0);
     const doneMonth = (data.home_log || []).filter((l) => !l.skipped && l.date.slice(0, 7) === today.slice(0, 7)).length;
@@ -1388,7 +1391,7 @@ import * as TK from './tasks.js';
       <div class="tk-group">
         <label class="tk-row tk-in"><span>Name</span><input name="name" value="${esc(t.name || '')}" required maxlength="120" placeholder="Change furnace filter"></label>
         <label class="tk-row tk-in"><span>Room</span><input name="room" value="${esc(t.room || '')}" list="room-list" maxlength="60" placeholder="Whole Home"></label>
-        <label class="tk-row tk-in"><span>Who</span><input name="who" value="${esc(t.who || '')}" maxlength="40" placeholder="DIY / Pro"></label>
+        <label class="tk-row"><span>Who</span><select name="who">${opt([...(data.me ? [[data.me.id, 'Me']] : []), ...others().map((u) => [u.id, u.name]), ['either', 'Either of us'], ['pro', 'Pro']], t.who || 'either')}</select></label>
         <label class="tk-row"><span>Takes</span><select name="est">${opt([['', 'Not set'], ...[...TAKES, ...(t.est && !TAKES.includes(t.est) ? [t.est] : [])].map((x) => [x, x])], t.est || '')}</select></label>
         <label class="tk-row"><span>Type</span><select name="type">${opt(HOME_TYPES.map((x) => [x, x]), t.type || 'Maintenance')}</select></label>
         <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(t.notes || '')}" maxlength="1000" placeholder="Optional"></label>
@@ -1439,6 +1442,7 @@ import * as TK from './tasks.js';
       form.querySelector('[data-hr-at]').textContent = r === 'hourly' ? 'Starts at' : 'At';
       form.querySelector('[data-hr-hint]').textContent = r === 'hourly'
         ? 'Starts at that time on the due day, then every hour until it\'s done or skipped. If it\'s overdue, it picks up when your quiet hours end.'
+        : f === 'Weekly' ? 'Starts on the due day and repeats until it\'s done or skipped.'
         : 'Only while it\'s on the To do list (due this month or overdue); stops once it\'s done.';
     };
     form.addEventListener('change', (e) => { if (['freq', 'nag', 'remind'].includes(e.target.name)) showFor(); });
