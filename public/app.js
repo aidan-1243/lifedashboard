@@ -1183,7 +1183,7 @@ import * as TK from './tasks.js';
       <div class="tk-group">
         <label class="tk-row"><span>Remind</span><select name="remind">${opt([['episode', 'Every episode'], ['premiere', 'Season premieres only'], ['off', 'Off']], d.remind || 'episode')}</select></label>
         ${users.length > 1 ? `<label class="tk-row"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? 0)}</select></label>` : ''}
-        <p class="hint tk-hint">15 minutes after air time (to skip the ads), or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends.</p>
+        <p class="hint tk-hint">15 minutes after air time (to skip the ads), or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends. Shows on your To watch list stay silent.</p>
       </div>
       <p class="hint">Schedule from TVmaze, checked every few hours.</p>
       <div class="actions"><button type="button" class="btn danger" data-s="del">Remove</button><span class="grow"></span>

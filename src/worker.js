@@ -1682,7 +1682,7 @@ async function refreshShows(env, users) {
     if (!d.tvmaze || (d.checked_at && Date.now() - Date.parse(d.checked_at) < 6 * 3600000)) continue;
     const [before, after] = await refreshShow(env, row);
     out.push(row.title);
-    if (!before.checked_at || after.remind === 'off') continue; // first look: nothing to announce
+    if (!before.checked_at || after.remind === 'off' || after.watchlist) continue; // first look, reminders off or To watch: nothing to announce
     const svc = after.watch_on || after.service;
     let msg = null;
     if (!before.next && after.next && after.next.date) msg = `${after.next.number === 1 ? `Season ${after.next.season} premieres` : 'New episodes start'} ${fmtShowDate(after.next.date)}${svc ? ` · ${svc}` : ''}`;
