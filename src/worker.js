@@ -1700,7 +1700,7 @@ async function sendShowReminders(env, local, quiet, now, uid) {
   const sent = [];
   for (const row of results) {
     const d = JSON.parse(row.details || '{}');
-    if (d.remind === 'off' || (showWho(row) !== 0 && showWho(row) !== uid)) continue;
+    if (d.remind === 'off' || d.watchlist || (showWho(row) !== 0 && showWho(row) !== uid)) continue;
     // prev too: the refresh may already have moved past an episode that aired during quiet hours
     for (const e of [d.prev, d.next]) {
       if (!e || !e.date || (d.remind === 'premiere' && e.number !== 1)) continue;

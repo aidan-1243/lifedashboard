@@ -515,7 +515,7 @@ import * as TK from './tasks.js';
           later: isToday ? { attrs: `data-act="home-week" data-id="${t.id}"`, label: 'Next week' } : null }) });
       }
       // TV: today's new episodes (not on later days)
-      if (isToday) for (const t of showsAll().filter(showMine)) {
+      if (isToday) for (const t of showsAll().filter((t) => showMine(t) && !(t.details || {}).watchlist)) {
         const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date && epDay(x) === D);
         if (!e || taskLog(t).some((l) => l.occ === D)) continue; // watched
         const timed = epTimed(e);
@@ -1120,20 +1120,21 @@ import * as TK from './tasks.js';
   const epWatch = (e) => new Date(Date.parse(e.stamp) + 15 * 60000).toISOString();
   const epDay = (e) => (epTimed(e) ? ymd(new Date(epWatch(e))) : e.date);
   const epCode = (e) => (e.number === 1 ? `Season ${e.season} premiere` : `S${e.season}E${e.number}`);
-  const showState = (t) => { const d = t.details || {}; return d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
+  const showState = (t) => { const d = t.details || {}; return d.watchlist ? 'towatch' : d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
   const epWhen = (e) => `${parseDay(epDay(e)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${epTimed(e) ? ` at ${fmtTime(epWatch(e))} (airs ${fmtTime(e.stamp)})` : ''}`;
   const monthYear = (ymd) => parseDay(ymd).toLocaleDateString([], { month: 'short', year: 'numeric' });
   function showRow(t) {
     const d = t.details || {}, st = showState(t);
-    const meta = st === 'airing' || st === 'back' ? [epTimed(d.next) ? fmtTime(epWatch(d.next)) : '', epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
+    const meta = st === 'towatch' ? [showSvc(d), d.status === 'Ended' ? 'complete series' : d.next && d.next.date ? `new season ${epWhen(d.next).split(' at ')[0]}` : '']
+      : st === 'airing' || st === 'back' ? [epTimed(d.next) ? fmtTime(epWatch(d.next)) : '', epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
       : [showSvc(d), d.prev && d.prev.date ? `last aired ${monthYear(d.prev.date)}` : 'no date yet'];
-    return allRow({ when: d.next && d.next.date ? shortDate(epDay(d.next)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
+    return allRow({ when: d.next && d.next.date && st !== 'towatch' ? shortDate(epDay(d.next)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
   }
   function showSections(type) {
     const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
     const add = { add: 'show-new', addLabel: 'Add a show' };
     if (type !== 'shows' || !ss.length) return section(`Shows <span class="n">${ss.length}</span>`, ss.map(showRow), type === 'shows' ? 'No shows yet. Tap + to add one.' : null, type === 'shows' ? add : { key: 'all-shows', ...add });
-    return [['airing', 'Airing now'], ['back', 'Coming back'], ['waiting', 'Waiting on renewal'], ['ended', 'Ended']].map(([k, label]) => [label, ss.filter((t) => showState(t) === k)])
+    return [['airing', 'Airing now'], ['back', 'Coming back'], ['waiting', 'Waiting on renewal'], ['towatch', 'To watch'], ['ended', 'Ended']].map(([k, label]) => [label, ss.filter((t) => showState(t) === k)])
       .filter(([, xs]) => xs.length).map(([label, xs], n) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null, n === 0 ? add : {})).join('');
   }
   function openShowSearch() {
@@ -1176,6 +1177,7 @@ import * as TK from './tasks.js';
       <div class="tk-group">
         <label class="tk-row tk-in"><span>Watch on</span><input name="watch_on" value="${esc(d.watch_on || '')}" maxlength="40" placeholder="${esc(d.service || 'Netflix')}"></label>
         ${d.prev && d.prev.date ? `<div class="tk-row"><span>Last episode</span><span class="meta">${esc(`S${d.prev.season}E${d.prev.number} · ${parseDay(d.prev.date).toLocaleDateString([], { month: 'short', day: 'numeric' })}`)}</span></div>` : ''}
+        <label class="tk-row"><span>On my To watch list</span><input type="checkbox" class="tk-switch" name="watchlist"${d.watchlist ? ' checked' : ''}></label>
       </div>
       <div class="lbl">Reminders</div>
       <div class="tk-group">
@@ -1195,7 +1197,7 @@ import * as TK from './tasks.js';
     form.onsubmit = async (e) => {
       e.preventDefault();
       const f = new FormData(form);
-      const body = { details: { ...d, watch_on: f.get('watch_on').trim() || null, remind: f.get('remind') } };
+      const body = { details: { ...d, watch_on: f.get('watch_on').trim() || null, remind: f.get('remind'), watchlist: form.watchlist.checked } };
       if (f.has('remind_to')) body.remind_to = +f.get('remind_to');
       try { await api(`/api/tasks/${t.id}`, { method: 'PATCH', body }); sheet.close(); await refresh(); toast('Saved'); } catch (err) { toast(err.message); }
     };
