@@ -516,7 +516,7 @@ import * as TK from './tasks.js';
       }
       // TV: today's new episodes (not on later days)
       if (isToday) for (const t of showsAll().filter(showMine)) {
-        const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date === D);
+        const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date && epDay(x) === D);
         if (!e) continue;
         const timed = e.time && e.stamp;
         out.push({ k: 'show', at: timed ? Date.parse(e.stamp) : null, html: trow({ when: timed ? fmtShortTime(e.stamp) : '', icon: 'tv', cls: 'k-show', title: esc(t.title),
@@ -1113,15 +1113,18 @@ import * as TK from './tasks.js';
   const showsAll = () => (data.tasks || []).filter((t) => t.kind === 'show' && !t.archived);
   const showMine = (t) => [0, null, undefined, data.me && data.me.id].includes(t.remind_to);
   const showSvc = (d) => d.watch_on || d.service || '';
+  // Timed episodes use your local day and time (TVmaze dates are the network's, usually Eastern)
+  const epTimed = (e) => !!(e && e.time && e.stamp);
+  const epDay = (e) => (epTimed(e) ? ymd(new Date(e.stamp)) : e.date);
   const epCode = (e) => (e.number === 1 ? `Season ${e.season} premiere` : `S${e.season}E${e.number}`);
   const showState = (t) => { const d = t.details || {}; return d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
-  const epWhen = (e) => `${parseDay(e.date).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${e.time && e.stamp ? ` at ${fmtTime(e.stamp)}` : ''}`;
+  const epWhen = (e) => `${parseDay(epDay(e)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${epTimed(e) ? ` at ${fmtTime(e.stamp)}` : ''}`;
   const monthYear = (ymd) => parseDay(ymd).toLocaleDateString([], { month: 'short', year: 'numeric' });
   function showRow(t) {
     const d = t.details || {}, st = showState(t);
-    const meta = st === 'airing' || st === 'back' ? [epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
+    const meta = st === 'airing' || st === 'back' ? [epTimed(d.next) ? fmtTime(d.next.stamp) : '', epCode(d.next), showSvc(d)] : st === 'ended' ? ['Ended', showSvc(d)]
       : [showSvc(d), d.prev && d.prev.date ? `last aired ${monthYear(d.prev.date)}` : 'no date yet'];
-    return allRow({ when: d.next && d.next.date ? shortDate(d.next.date) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
+    return allRow({ when: d.next && d.next.date ? shortDate(epDay(d.next)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
   }
   function showSections(type) {
     const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
