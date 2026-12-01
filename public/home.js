@@ -65,10 +65,14 @@ export function monthsFor(freq, startMonth) {
   return out.sort((a, b) => a - b).join(',');
 }
 
+// The Takes choices on a Home task.
+export const TAKES = ['2 min', '5 min', '10 min', '15 min', '20 min', '30 min', '45 min', '1 hr', '1.5 hrs', '2 hrs', '3 hrs', 'Half day', 'Full day'];
+
 export const minutesOf = (est) => {
-  const t = est || ''; let m;
-  if ((m = t.match(/(\d+)\s*min/))) return +m[1];
-  if ((m = t.match(/(\d+)\s*h/))) return m[1] * 60;
+  const t = (est || '').toLowerCase(); let m;
+  if ((m = t.match(/([\d.]+)\s*min/))) return +m[1];
+  if ((m = t.match(/([\d.]+)\s*h/))) return m[1] * 60;
+  if (t.includes('half day')) return 240;
   if ((m = t.match(/(\d+)(?:-\d+)?\s*day/))) return m[1] * 480;
-  return 0;
+  return t.includes('day') ? 480 : 0;
 };

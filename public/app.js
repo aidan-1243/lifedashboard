@@ -2,7 +2,7 @@
 import { parseCapture } from './parse.js';
 import { parseVcards, birthdayEventPerson } from './vcard.js';
 import { medDueOn, describeSchedule, nextDue, WEEKDAY_NAMES, slotsOn, allTimes, fmtSlot, ORDINAL } from './meds.js';
-import { homeDue, daysToMonthEnd, FREQS as HOME_FREQS, TYPES as HOME_TYPES, monthsFor, minutesOf } from './home.js';
+import { homeDue, daysToMonthEnd, FREQS as HOME_FREQS, TYPES as HOME_TYPES, monthsFor, minutesOf, TAKES } from './home.js';
 import * as RW from './rewards.js';
 import * as TK from './tasks.js';
 
@@ -1389,7 +1389,7 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-in"><span>Name</span><input name="name" value="${esc(t.name || '')}" required maxlength="120" placeholder="Change furnace filter"></label>
         <label class="tk-row tk-in"><span>Room</span><input name="room" value="${esc(t.room || '')}" list="room-list" maxlength="60" placeholder="Whole Home"></label>
         <label class="tk-row tk-in"><span>Who</span><input name="who" value="${esc(t.who || '')}" maxlength="40" placeholder="DIY / Pro"></label>
-        <label class="tk-row tk-in"><span>Takes</span><input name="est" value="${esc(t.est || '')}" maxlength="40" placeholder="30 min"></label>
+        <label class="tk-row"><span>Takes</span><select name="est">${opt([['', 'Not set'], ...[...TAKES, ...(t.est && !TAKES.includes(t.est) ? [t.est] : [])].map((x) => [x, x])], t.est || '')}</select></label>
         <label class="tk-row"><span>Type</span><select name="type">${opt(HOME_TYPES.map((x) => [x, x]), t.type || 'Maintenance')}</select></label>
         <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(t.notes || '')}" maxlength="1000" placeholder="Optional"></label>
       </div>
