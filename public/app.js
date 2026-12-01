@@ -1123,6 +1123,8 @@ import * as TK from './tasks.js';
   const epCode = (e) => (e.number === 1 ? `Season ${e.season} premiere` : `S${e.season}E${e.number}`);
   const showState = (t) => { const d = t.details || {}; return d.watchlist ? 'towatch' : d.next && d.next.date ? (d.next.number === 1 ? 'back' : 'airing') : d.status === 'Ended' ? 'ended' : 'waiting'; };
   const epWhen = (e) => `${parseDay(epDay(e)).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}${epTimed(e) ? ` at ${fmtTime(epWatch(e))} (airs ${fmtTime(e.stamp)})` : ''}`;
+  // "11:42 PM" today, "Mon 11:42 PM" otherwise
+  const refreshedAt = (iso) => { const d = new Date(iso); return `${ymd(d) === todayYmd() ? '' : `${d.toLocaleDateString([], { weekday: 'short' })} `}${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
   const monthYear = (ymd) => parseDay(ymd).toLocaleDateString([], { month: 'short', year: 'numeric' });
   function showRow(t) {
     const d = t.details || {}, st = showState(t);
@@ -1134,8 +1136,10 @@ import * as TK from './tasks.js';
   function showSections(type) {
     const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
     if (!ss.length) return '<div class="allclear">No shows yet. Tap + to add one.</div>';
+    const last = ss.map((t) => (t.details || {}).checked_at).filter(Boolean).sort().pop();
     return [['airing', 'Airing now'], ['back', 'Coming back'], ['waiting', 'Waiting on renewal'], ['towatch', 'To watch'], ['ended', 'Ended']].map(([k, label]) => [label, ss.filter((t) => showState(t) === k)])
-      .filter(([, xs]) => xs.length).map(([label, xs]) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null)).join('');
+      .filter(([, xs]) => xs.length).map(([label, xs]) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null)).join('')
+      + (last ? `<p class="hint">Last refreshed from TVmaze at ${esc(refreshedAt(last))}. Each show updates every 6 hours.</p>` : '');
   }
   function openShowSearch() {
     sheet.innerHTML = `<form method="dialog" class="tk-sheet">
@@ -1185,7 +1189,7 @@ import * as TK from './tasks.js';
         ${users.length > 1 ? `<label class="tk-row"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? 0)}</select></label>` : ''}
         <p class="hint tk-hint">15 minutes after air time (to skip the ads), or the morning a streaming episode comes out. You'll also hear when a new season gets a date, or the show ends. Shows on your To watch list stay silent.</p>
       </div>
-      <p class="hint">Schedule from TVmaze, checked every few hours.</p>
+      <p class="hint">${d.checked_at ? `Last refreshed from TVmaze at ${esc(refreshedAt(d.checked_at))}. Updates every 6 hours.` : 'Waiting for its first update from TVmaze.'}</p>
       <div class="actions"><button type="button" class="btn danger" data-s="del">Remove</button><span class="grow"></span>
         <button type="button" class="btn ghost" data-sheet="close">Close</button><button type="submit" class="btn dark">Save</button></div>
     </form>`;
