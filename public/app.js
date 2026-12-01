@@ -517,10 +517,11 @@ import * as TK from './tasks.js';
       // TV: today's new episodes (not on later days)
       if (isToday) for (const t of showsAll().filter(showMine)) {
         const d = t.details || {}, e = [d.prev, d.next].find((x) => x && x.date && epDay(x) === D);
-        if (!e) continue;
+        if (!e || taskLog(t).some((l) => l.occ === D)) continue; // watched
         const timed = epTimed(e);
         out.push({ k: 'show', at: timed ? Date.parse(epWatch(e)) : null, html: trow({ when: timed ? fmtShortTime(epWatch(e)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title),
-          meta: esc([epCode(e), showSvc(d)].filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` }) });
+          meta: esc([epCode(e), showSvc(d)].filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"`,
+          done: { attrs: `data-act="show-watched" data-id="${t.id}" data-occ="${D}"`, label: `Watched: ${t.title}` } }) });
       }
       // Birthdays and important dates (checked off = gone)
       for (const t of peopleTasks.filter((t) => TK.isDueOn(t, D))) {
@@ -3337,6 +3338,11 @@ import * as TK from './tasks.js';
         await refresh(); toast(`Moved ${plural(items.length, 'task')} to tomorrow`, undo);
       })().catch((err) => toast(err.message));
       return;
+    }
+    if (act === 'show-watched') { // logged on the episode's day; hides it from Today for both of you
+      (el.closest('.row') || el).classList.add('completing'); await new Promise((r) => setTimeout(r, 260));
+      const log = (status) => api(`/api/tasks/${id}/log`, { body: { occ: el.dataset.occ, status } }).then(refresh);
+      log('done').then(() => toast('Watched', () => log('undo'))).catch((err) => toast(err.message)); return;
     }
     if (act === 'task-done') {
       const t = taskById(id); if (!t) return;
