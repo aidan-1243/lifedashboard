@@ -1412,7 +1412,7 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-sub" data-hr="dom"><span>On the</span><select name="remind_dom">${opt(Array.from({ length: 31 }, (_, k) => [k + 1, ORDINAL(k + 1)]), t.remind_dom || 1)}</select></label>
         <label class="tk-row tk-sub" data-hr="time"><span data-hr-at>At</span><input type="time" name="remind_time" value="${esc(t.remind_time || '09:00')}"></label>
         <label class="tk-row tk-sub" data-hr="end"><span>Until</span><input type="time" name="remind_end" value="${esc(t.remind_end || '')}"></label>
-        ${users.length > 1 ? `<label class="tk-row" data-hr="on"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], remind !== 'none' ? (t.remind_to ?? 0) : data.me.id)}</select></label>` : ''}
+        ${users.length > 1 ? `<label class="tk-row" data-hr="on" data-hr-for><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], remind !== 'none' ? (t.remind_to ?? 0) : data.me.id)}</select></label>` : ''}
         <p class="hint tk-hint" data-hr="on" data-hr-hint>Only while it's on the To do list (due this month or overdue); stops once it's done.</p>
       </div>
       ${isNew ? '' : `<div class="lbl">History</div>
@@ -1435,6 +1435,7 @@ import * as TK from './tasks.js';
       form.querySelector('[data-hf="dow"]').hidden = f !== 'Weekly';
       const on = form.nag.checked, r = form.remind.value;
       form.querySelectorAll('[data-hr="on"]').forEach((el) => { el.hidden = !on; });
+      const forRow = form.querySelector('[data-hr-for]'); if (forRow) forRow.hidden = !on || /^\d+$/.test(form.who.value); // assigned to one of you: they get the reminders
       form.querySelector('[data-hr="dow"]').hidden = !on || r !== 'weekly';
       form.querySelector('[data-hr="dom"]').hidden = !on || r !== 'monthly';
       form.querySelector('[data-hr="time"]').hidden = !on;
@@ -1445,7 +1446,7 @@ import * as TK from './tasks.js';
         : f === 'Weekly' ? 'Starts on the due day and repeats until it\'s done or skipped.'
         : 'Only while it\'s on the To do list (due this month or overdue); stops once it\'s done.';
     };
-    form.addEventListener('change', (e) => { if (['freq', 'nag', 'remind'].includes(e.target.name)) showFor(); });
+    form.addEventListener('change', (e) => { if (['freq', 'nag', 'remind', 'who'].includes(e.target.name)) showFor(); });
     showFor();
     form.querySelectorAll('[data-h]').forEach((b) => { b.onclick = async () => {
       const act = b.dataset.h;
@@ -1467,7 +1468,7 @@ import * as TK from './tasks.js';
         months: freq === 'One-time' ? (f.get('due') || todayYmd()) : monthsFor(freq, +f.get('start')), est: f.get('est').trim(), notes: f.get('notes').trim(),
         remind: form.nag.checked ? f.get('remind') : 'none', remind_time: f.get('remind_time') || '09:00', remind_dow: +f.get('remind_dow'), remind_dom: +f.get('remind_dom'),
         dow: freq === 'Weekly' && f.get('dow') !== '' ? +f.get('dow') : null, remind_end: f.get('remind_end') || null,
-        remind_to: f.has('remind_to') ? +f.get('remind_to') : (data.me ? data.me.id : 0) };
+        remind_to: /^\d+$/.test(f.get('who')) ? +f.get('who') : f.has('remind_to') ? +f.get('remind_to') : (data.me ? data.me.id : 0) };
       if (!body.name) { toast('Give it a name'); return; }
       try {
         if (isNew) await api('/api/home/tasks', { body }); else await api(`/api/home/tasks/${t.id}`, { method: 'PATCH', body });

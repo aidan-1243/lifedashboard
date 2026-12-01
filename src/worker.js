@@ -1590,7 +1590,8 @@ async function ensureBackupReminder(env, tz, local, uid, s) {
 //   daily / weekly / monthly: once at the time you picked (on the weekday / date you picked)
 async function sendHomeReminders(env, tz, local, quiet, now, uid) {
   const home = await loadHome(env);
-  const tasks = home.tasks.filter((t) => t.remind !== 'none' && (t.remind_to === uid || t.remind_to === 0));
+  // A task assigned to one of you (Who) reminds that person; otherwise the reminder's "For" setting decides.
+  const tasks = home.tasks.filter((t) => { const to = /^\d+$/.test(t.who || '') ? +t.who : t.remind_to; return t.remind !== 'none' && (to === uid || to === 0); });
   if (!tasks.length) return [];
   const last = home.last;
   const window = daysToMonthEnd(local.date);
