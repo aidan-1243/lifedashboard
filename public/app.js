@@ -1410,7 +1410,7 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-sub" data-hr="time"><span data-hr-at>At</span><input type="time" name="remind_time" value="${esc(t.remind_time || '09:00')}"></label>
         <label class="tk-row tk-sub" data-hr="end"><span>Until</span><input type="time" name="remind_end" value="${esc(t.remind_end || '')}"></label>
         ${users.length > 1 ? `<label class="tk-row" data-hr="on"><span>For</span><select name="remind_to">${opt([[data.me.id, 'Me'], ...others().map((u) => [u.id, u.name]), [0, 'Both of us']], remind !== 'none' ? (t.remind_to ?? 0) : data.me.id)}</select></label>` : ''}
-        <p class="hint tk-hint" data-hr="on">Only while it's on the To do list (due this month or overdue); stops once it's done.</p>
+        <p class="hint tk-hint" data-hr="on" data-hr-hint>Only while it's on the To do list (due this month or overdue); stops once it's done.</p>
       </div>
       ${isNew ? '' : `<div class="lbl">History</div>
       <div class="tk-group">
@@ -1436,7 +1436,10 @@ import * as TK from './tasks.js';
       form.querySelector('[data-hr="dom"]').hidden = !on || r !== 'monthly';
       form.querySelector('[data-hr="time"]').hidden = !on;
       form.querySelector('[data-hr="end"]').hidden = !on || r !== 'hourly';
-      form.querySelector('[data-hr-at]').textContent = r === 'hourly' ? 'From' : 'At';
+      form.querySelector('[data-hr-at]').textContent = r === 'hourly' ? 'Starts at' : 'At';
+      form.querySelector('[data-hr-hint]').textContent = r === 'hourly'
+        ? 'Starts at that time on the due day, then every hour until it\'s done or skipped. If it\'s overdue, it picks up when your quiet hours end.'
+        : 'Only while it\'s on the To do list (due this month or overdue); stops once it\'s done.';
     };
     form.addEventListener('change', (e) => { if (['freq', 'nag', 'remind'].includes(e.target.name)) showFor(); });
     showFor();

@@ -1585,7 +1585,7 @@ async function ensureBackupReminder(env, tz, local, uid, s) {
 
 // ---------- Home reminders ----------
 // Only while a task is on the Home "To do" list (due this month or overdue; not done or snoozed).
-//   hourly: from its due day on, every hour between its From and Until times (and outside quiet hours)
+//   hourly: from its Starts-at time on the due day, then every hour (outside quiet hours, and before Until if set) until done
 //   daily / weekly / monthly: once at the time you picked (on the weekday / date you picked)
 async function sendHomeReminders(env, tz, local, quiet, now, uid) {
   const home = await loadHome(env);
@@ -1602,7 +1602,7 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
     if (t.remind === 'hourly') {
       if (d.k > 0 || quiet) continue;
       const hm = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
-      if (t.remind_time && minutesNow < hm(t.remind_time)) continue; // "from"
+      if (t.remind_time && d.k === 0 && minutesNow < hm(t.remind_time)) continue; // "starts at": the due day only; overdue days start when quiet hours end
       if (t.remind_end && minutesNow >= hm(t.remind_end)) continue; // "until"
       key = `home:${t.id}:${uid}:hourly`;
       const nag = await env.DB.prepare('SELECT last_at FROM home_nags WHERE key = ?').bind(key).first();
