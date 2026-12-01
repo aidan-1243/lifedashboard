@@ -1244,3 +1244,10 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 @media (min-aspect-ratio: 3/4) {
   body.display-mode .sheet { zoom: 0.78; max-width: 520px; max-height: 112dvh; margin: auto; border-radius: 24px; }
 }
+
+/* Lists index (like Reminders): icon, name, count, chevron; each list opens full screen */
+.lix { display: flex; align-items: center; gap: 12px; }
+.lix .t { flex: 1; font-weight: 600; }
+.lix-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.lix-go { color: var(--faint); font-size: 22px; line-height: 1; margin-left: 2px; }
+button.lix-back { padding: 0; min-height: 36px; font-size: 17px; font-weight: 600; text-decoration: none; align-self: flex-start; margin-bottom: -14px; }

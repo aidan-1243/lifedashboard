@@ -32,7 +32,7 @@ import * as TK from './tasks.js';
   let weatherAt = 0;
   let needLogin = false; // only used for local development (online, Cloudflare Access is the sign-in)
   let loaded = false;
-  const ui = { allType: 'all', rwTab: 'use', rwWho: 'all', rwType: 'all', peopleFilter: 'birthdays', peopleQuery: '', showDone: false, q: '', homeView: 'now', homeRoom: '', homeQ: '', mealWeek: 0 };
+  const ui = { allType: null, rwTab: 'use', rwWho: 'all', rwType: 'all', peopleFilter: 'birthdays', peopleQuery: '', showDone: false, q: '', homeView: 'now', homeRoom: '', homeQ: '', mealWeek: 0 };
   const CIRCLES = { family: 'Family', close: 'Close friend', friends: 'Friend' };
   const inCircle = (p) => p && (p.circle === 'family' || p.circle === 'close');
 
@@ -420,6 +420,7 @@ import * as TK from './tasks.js';
     const addIcon = add === 'go-meals' ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.fork}</svg>` : PLUS;
     return `<div class="sec-head"><h2>${t}</h2>${add ? `<button type="button" class="sec-add" data-act="${add}" aria-label="${esc(addLabel || 'Add')}">${addIcon}</button>` : ''}</div>`;
   }
+  const sectionH = (...a) => section(...a);
   const section = (title, rows, empty, opt = {}) => rows.length || empty
     ? `<section${opt.key && isCol(opt.key) ? ' class="folded"' : ''}>${head(title, opt)}${opt.key && isCol(opt.key) ? '' : rows.length ? listCard(rows) : `<div class="allclear">${empty}</div>`}</section>`
     : '';
@@ -608,7 +609,7 @@ import * as TK from './tasks.js';
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
         ${isCol('upcoming') ? '' : weekDays.length ? weekDays.map((x) => `<div class="tday"><button type="button" class="tday-h" data-act="day" data-date="${x.D}">${esc(x.d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</button>${listCard(x.rows, { keepWhen: true })}</div>`).join('') : '<div class="allclear">Nothing else this week.</div>'}</section>
       ${viewRadar(open, reach)}
-      ${undated ? `<a class="link" href="#all">${plural(undated, 'task')} without a date ›</a>` : ''}
+      ${undated ? `<button type="button" class="link" data-act="go-list" data-v="tasks">${plural(undated, 'task')} without a date ›</button>` : ''}
     `;
   }
 
@@ -1132,10 +1133,9 @@ import * as TK from './tasks.js';
   }
   function showSections(type) {
     const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
-    const add = { add: 'show-new', addLabel: 'Add a show' };
-    if (type !== 'shows' || !ss.length) return section(`Shows <span class="n">${ss.length}</span>`, ss.map(showRow), type === 'shows' ? 'No shows yet. Tap + to add one.' : null, type === 'shows' ? add : { key: 'all-shows', ...add });
+    if (!ss.length) return '<div class="allclear">No shows yet. Tap + to add one.</div>';
     return [['airing', 'Airing now'], ['back', 'Coming back'], ['waiting', 'Waiting on renewal'], ['towatch', 'To watch'], ['ended', 'Ended']].map(([k, label]) => [label, ss.filter((t) => showState(t) === k)])
-      .filter(([, xs]) => xs.length).map(([label, xs], n) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null, n === 0 ? add : {})).join('');
+      .filter(([, xs]) => xs.length).map(([label, xs]) => section(`${label} <span class="n">${xs.length}</span>`, xs.map(showRow), null)).join('');
   }
   function openShowSearch() {
     sheet.innerHTML = `<form method="dialog" class="tk-sheet">
@@ -1868,6 +1868,7 @@ import * as TK from './tasks.js';
     const meds = (data.meds || []).filter((m) => has(m.name, m.notes, m.dose));
     const habits = myHabits().filter((h) => has(h.title, (h.details || {}).notes));
     const homes = (data.home_tasks || []).filter((h) => has(h.name, h.room, h.notes)).slice(0, 30);
+    const shows = showsAll().filter((t) => has(t.title, (t.details || {}).watch_on, (t.details || {}).service));
     const credits = data.rewards ? (() => { const out2 = []; for (const c of data.rewards.cards) for (const b of RW.visibleBenefits(c)) if (b.kind === 'credit' && has(b.name, c.name, b.note)) out2.push({ c, b }); return out2.slice(0, 30); })() : [];
     const dinners = (data.tasks || []).filter((t) => t.kind === 'meal' && !t.archived && has(t.title, (t.details || {}).notes)).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 20);
     const rows = [
@@ -1878,6 +1879,7 @@ import * as TK from './tasks.js';
       section('Medications', meds.map((m) => allRow({ icon: 'pill', cls: 'k-med', title: esc(m.name), meta: esc(describeSchedule(m)), open: `data-act="med-open" data-id="${m.id}"` }))),
       section('Routines', habits.map((h) => allRow({ icon: 'check', cls: 'k-habit', title: esc(h.title), meta: streakOf(h).current ? `${streakOf(h).current} 🔥` : 'Routine', open: `data-act="task-open" data-id="${h.id}"` }))),
       section('Home', homes.map((h) => homeRow(h, homeInfo(h)))),
+      section('Shows', shows.map(showRow)),
       section('Credits', credits.map(({ c, b }) => allRow({ icon: 'card', cls: 'k-credit', title: esc(b.name), meta: `${esc(rwOwner(c))}'s ${esc(c.name)}`, open: `data-act="rw-ben" data-card="${esc(c.id)}" data-ben="${esc(b.id)}"` }))),
       section('Dinners', dinners.map((t) => allRow({ when: shortDate(t.date), icon: 'fork', cls: 'k-meal', title: esc(t.title), open: `data-act="meal-open" data-date="${t.date}"` }))),
     ].join('');
@@ -1892,14 +1894,18 @@ import * as TK from './tasks.js';
   }
 
   // All: every kind of task in one place, filtered by type (and by area for everyday tasks)
-  const ALL_TYPES = [['all', 'All'], ['tasks', 'Tasks'], ['habits', 'Routines'], ['meds', 'Medications'], ['home', 'Home'], ['people', 'People'], ['credits', 'Credits'], ['dinners', 'Dinners'], ['shows', 'Shows']];
+  // Lists opens to an index of these (like Reminders); each opens full screen. [key, name, icon, colour, what + adds]
+  const ALL_TYPES = [['tasks', 'Tasks', 'check', 'k-task', 'task'], ['habits', 'Routines', 'repeat', 'k-habit', 'habit'], ['meds', 'Medications', 'pill', 'k-med', 'med'],
+    ['home', 'Home', 'home', 'k-home', 'home'], ['people', 'People', 'people', 'k-people', 'person'], ['credits', 'Credits', 'card', 'k-credit', 'credit'],
+    ['dinners', 'Dinners', 'fork', 'k-meal', 'meal'], ['shows', 'Shows', 'tv', 'k-show', 'show']];
   function allRow({ when = '', icon, cls = '', title, meta = '', open }) {
     return `<li class="row"><span class="when">${whenHtml(when)}</span>${kindMark(icon, cls)}<button type="button" class="row-main" ${open}><div class="t t2">${title}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</button></li>`;
   }
   const shortDate = whenShort;
   function allSections(type) {
     const out = [];
-    const want = (k) => type === 'all' || type === k;
+    const want = (k) => type === k;
+    const section = (title, rows, empty) => (rows.length ? listCard(rows) : `<div class="allclear">${empty}</div>`); // headings come from the page title
     if (want('tasks')) {
       const open = data.items.filter((i) => i.status === 'open');
       const tasks = open.filter((i) => i.kind === 'task');
@@ -1907,7 +1913,7 @@ import * as TK from './tasks.js';
       const dated = tasks.filter((i) => i.due_at).sort((x, y) => Date.parse(x.due_at) - Date.parse(y.due_at));
       out.push(section(`Tasks <span class="n">${tasks.length}</span>`, [...dated.map((i) => itemRow(i, { when: whenFor(i), skipDue: true })), ...tasks.filter((i) => !i.due_at).map((i) => itemRow(i))], type === 'tasks' ? 'No open tasks.' : null, { key: 'all-tasks' }));
       const notes = open.filter((i) => i.kind === 'note');
-      if (notes.length) out.push(section(`Notes <span class="n">${notes.length}</span>`, notes.map((i) => itemRow(i)), null, { key: 'all-notes' }));
+      if (notes.length) out.push(sectionH(`Notes <span class="n">${notes.length}</span>`, notes.map((i) => itemRow(i)), null, { key: 'all-notes' }));
     }
     if (want('habits')) {
       const hs = myHabits();
@@ -1943,20 +1949,38 @@ import * as TK from './tasks.js';
     return out.join('');
   }
 
+  // How many are waiting in each list (shown on the Lists index)
+  function listCount(k) {
+    const today = todayYmd();
+    if (k === 'tasks') return data.items.filter((i) => i.status === 'open' && i.kind === 'task').length;
+    if (k === 'habits') return myHabits().length;
+    if (k === 'meds') return (data.meds || []).length;
+    if (k === 'home') return (data.home_tasks || []).map(homeInfo).filter((i) => !i.completed && i.k <= daysToMonthEnd(today)).length;
+    if (k === 'people') return (data.tasks || []).filter((t) => ['birthday', 'pdate', 'catchup'].includes(t.kind) && !t.archived)
+      .map((t) => (t.kind === 'catchup' ? t.date : TK.nextDate(t, today))).filter(Boolean).length;
+    if (k === 'credits') return data.rewards ? RW.openCredits(rwCtx()).length : 0;
+    if (k === 'dinners') return (data.meals || []).filter((m) => m.date >= today).length;
+    if (k === 'shows') return showsAll().length;
+    return 0;
+  }
   function viewAll() {
-    const type = ui.allType || 'all';
-    const openTasks = data.items.filter((i) => i.status === 'open' && i.kind === 'task').length;
-    const done = data.items.filter((i) => i.status === 'done' && i.done_at && Date.now() - Date.parse(i.done_at) < DAY);
-    const types = ALL_TYPES.map(([k, v]) => `<button type="button" data-act="all-type" data-v="${k}" aria-pressed="${type === k}">${v}</button>`).join('');
-    return `
-      <header class="head-row"><h1>Lists <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">${PLUS}</button></span></header>
+    const type = ALL_TYPES.find((x) => x[0] === ui.allType);
+    if (!type) {
+      const rows = ALL_TYPES.map(([k, name, icon, cls]) => `<li class="row"><button type="button" class="row-main lix" data-act="all-type" data-v="${k}">${kindMark(icon, cls)}<span class="t">${name}</span><span class="lix-n">${listCount(k) || ''}</span><span class="lix-go" aria-hidden="true">›</span></button></li>`);
+      return `
+      <header class="head-row"><h1>Lists</h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button></span></header>
       <input class="search" id="allsearch" type="search" placeholder="Search everything" aria-label="Search everything" value="${esc(ui.q)}">
-      ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="chips-scroll filters" role="group" aria-label="Filter by type">${types}</div>
-      ${type === 'home' ? viewHome() : allSections(type) || '<div class="allclear">Nothing here.</div>'}
-      ${type === 'all' ? '<p class="hint">Showing Home due this month and people in the next 30 days. Pick a type to see all of them.</p>' : ''}
-      ${(type === 'all' || type === 'tasks') && done.length ? `<button type="button" class="link" data-act="toggle-done">${ui.showDone ? 'Hide' : 'Show'} done today (${done.length})</button>
-        ${ui.showDone ? listCard(done.map((i) => itemRow(i))) : ''}` : ''}`}
-    `;
+      ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="card no-when lix-card"><ul class="list">${rows.join('')}</ul></div>`}`;
+    }
+    const [k, name, , , adds] = type;
+    const back = '<button type="button" class="link lix-back" data-act="all-type" data-v="">‹ Lists</button>';
+    if (k === 'home') return back + viewHome(); // Home has its own header (Select, +)
+    const done = k === 'tasks' ? data.items.filter((i) => i.status === 'done' && i.done_at && Date.now() - Date.parse(i.done_at) < DAY) : [];
+    return `${back}
+      <header class="head-row"><h1>${name} <span class="count">${listCount(k) || ''}</span></h1><button type="button" class="sec-add" data-act="add-kind" data-v="${adds}" aria-label="Add to ${name}">${PLUS}</button></header>
+      ${allSections(k)}
+      ${done.length ? `<button type="button" class="link" data-act="toggle-done">${ui.showDone ? 'Hide' : 'Show'} done today (${done.length})</button>
+        ${ui.showDone ? listCard(done.map((i) => itemRow(i))) : ''}` : ''}`;
   }
 
   function viewPeople() {
@@ -3071,6 +3095,21 @@ import * as TK from './tasks.js';
   const ADD_KINDS = [['task', 'Task', 'check', 'k-task'], ['home', 'Home', 'home', 'k-home'], ['habit', 'Routine', 'repeat', 'k-habit'],
     ['med', 'Medication', 'pill', 'k-med'], ['person', 'Person', 'people', 'k-people'], ['credit', 'Credit', 'card', 'k-credit'],
     ['meal', 'Dinner', 'fork', 'k-meal'], ['trip', 'Trip', 'suitcase', 'k-trip'], ['show', 'TV show', 'tv', 'k-show']];
+  function addKind(k) {
+    if (k === 'task') openTask({ kind: 'task', date: null });
+    else if (k === 'home') openHomeTask({});
+    else if (k === 'habit') openTask({ kind: 'habit', repeat: 'daily' });
+    else if (k === 'med') openTask({ kind: 'med', repeat: 'daily', time: '08:00', nag: 1, nag_mode: 'hourly' });
+    else if (k === 'person') openPerson({ name: '' });
+    else if (k === 'credit') openAddCredit();
+    else if (k === 'trip') openTrip({});
+    else if (k === 'show') openShowSearch();
+    else if (k === 'meal') { // the next night without a plan, starting tonight
+      const t0 = todayYmd(); let d = t0;
+      for (let i = 0; i < 60 && (data.meals || []).some((m) => m.date === d); i++) d = TK.addDays(d, 1);
+      openMeal(d);
+    }
+  }
   function openAddMenu() {
     sheet.innerHTML = `<form method="dialog" class="add-menu">
       <h3>Add</h3>
@@ -3082,23 +3121,7 @@ import * as TK from './tasks.js';
       <div class="add-grid">${ADD_KINDS.map(([k, label, icon, cls]) => `<button type="button" class="add-kind" data-add="${k}">${kindMark(icon, cls)}<span>${label}</span></button>`).join('')}</div>
     </form>`;
     const form = sheet.querySelector('form');
-    form.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-add]'); if (!b) return;
-      const k = b.dataset.add;
-      if (k === 'task') openTask({ kind: 'task', date: null });
-      else if (k === 'home') openHomeTask({});
-      else if (k === 'habit') openTask({ kind: 'habit', repeat: 'daily' });
-      else if (k === 'med') openTask({ kind: 'med', repeat: 'daily', time: '08:00', nag: 1, nag_mode: 'hourly' });
-      else if (k === 'person') openPerson({ name: '' });
-      else if (k === 'credit') openAddCredit();
-      else if (k === 'trip') openTrip({});
-      else if (k === 'show') openShowSearch();
-      else if (k === 'meal') { // the next night without a plan, starting tonight
-        const t0 = todayYmd(); let d = t0;
-        for (let i = 0; i < 60 && (data.meals || []).some((m) => m.date === d); i++) d = TK.addDays(d, 1);
-        openMeal(d);
-      }
-    });
+    form.addEventListener('click', (e) => { const b = e.target.closest('[data-add]'); if (b) addKind(b.dataset.add); });
     const quick = form.quick, tags = form.querySelector('.add-parsed');
     const go = form.querySelector('.add-go');
     quick.addEventListener('input', () => { const v = quick.value.trim(); tags.innerHTML = v ? parsedTags(parseCapture(v, data.people)) : ''; go.disabled = !v; });
@@ -3319,7 +3342,9 @@ import * as TK from './tasks.js';
     if (!el) return;
     const id = +el.dataset.id;
     const act = el.dataset.act;
-    if (act === 'all-type') { ui.allType = el.dataset.v; render(); return; }
+    if (act === 'all-type') { ui.allType = el.dataset.v || null; ui.showDone = false; render(); window.scrollTo(0, 0); return; }
+    if (act === 'add-kind') { addKind(el.dataset.v); return; }
+    if (act === 'go-list') { ui.allType = el.dataset.v; location.hash = '#all'; return; }
     if (act === 'late-more') { ui.lateAll = !ui.lateAll; render(); return; }
     if (act === 'task-open') { const t = taskById(id); if (t) openTask(t); return; }
     if (act === 'task-skip') { const t = taskById(id); if (t) taskDo(t, 'skipped', { key: el.dataset.occ }).catch((err) => toast(err.message)); return; }
@@ -3495,6 +3520,8 @@ import * as TK from './tasks.js';
   });
 
   let lastHash = location.hash;
+  // Tapping the Lists tab while inside a list goes back to the Lists index
+  nav.addEventListener('click', (e) => { if (e.target.closest('a[href="#all"]') && currentView() === 'all' && ui.allType) { ui.allType = null; render(); window.scrollTo(0, 0); } });
   window.addEventListener('hashchange', () => {
     // Changing tabs closes any open sheet (asking first if it has unsaved typing)
     if (sheet.open) {
