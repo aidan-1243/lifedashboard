@@ -413,9 +413,11 @@ import * as TK from './tasks.js';
   const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   // def: folded unless you've opened it (remembered as "+key")
   const isFolded = (k, def = false) => (def ? !collapsed.has(`+${k}`) : collapsed.has(k));
+  // Drawn, not typed: a "+" character sits off-center in the circle on some fonts
+  const PLUS = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   function head(title, { key, add, addLabel, def = false } = {}) {
     const t = key ? `<button type="button" class="sec-toggle" data-act="toggle-sec" data-key="${key}"${def ? ' data-def="1"' : ''} aria-expanded="${!isFolded(key, def)}">${title}${chev}</button>` : title;
-    const addIcon = add === 'go-meals' ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.fork}</svg>` : '+';
+    const addIcon = add === 'go-meals' ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.fork}</svg>` : PLUS;
     return `<div class="sec-head"><h2>${t}</h2>${add ? `<button type="button" class="sec-add" data-act="${add}" aria-label="${esc(addLabel || 'Add')}">${addIcon}</button>` : ''}</div>`;
   }
   const section = (title, rows, empty, opt = {}) => rows.length || empty
@@ -1264,7 +1266,7 @@ import * as TK from './tasks.js';
     return `
       <header class="head-row"><h1>Home</h1><span class="hhead-acts">
         <button type="button" class="link" data-act="${sel ? 'home-select-cancel' : 'home-select'}" style="min-height:36px">${sel ? 'Cancel' : 'Select'}</button>
-        <button type="button" class="sec-add" data-act="home-new" aria-label="Add a home task">+</button></span></header>
+        <button type="button" class="sec-add" data-act="home-new" aria-label="Add a home task">${PLUS}</button></span></header>
       ${tiles}
       ${filterRow}
       ${body}
@@ -1939,7 +1941,7 @@ import * as TK from './tasks.js';
     const done = data.items.filter((i) => i.status === 'done' && i.done_at && Date.now() - Date.parse(i.done_at) < DAY);
     const types = ALL_TYPES.map(([k, v]) => `<button type="button" data-act="all-type" data-v="${k}" aria-pressed="${type === k}">${v}</button>`).join('');
     return `
-      <header class="head-row"><h1>Lists <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">+</button></span></header>
+      <header class="head-row"><h1>Lists <span class="count">${openTasks} open</span></h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button><button type="button" class="sec-add" data-act="new-item" aria-label="Add a task">${PLUS}</button></span></header>
       <input class="search" id="allsearch" type="search" placeholder="Search everything" aria-label="Search everything" value="${esc(ui.q)}">
       ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="chips-scroll filters" role="group" aria-label="Filter by type">${types}</div>
       ${type === 'home' ? viewHome() : allSections(type) || '<div class="allclear">Nothing here.</div>'}
@@ -1979,7 +1981,7 @@ import * as TK from './tasks.js';
       : ui.peopleFilter === 'close' ? 'No close friends yet. Open a person and set Circle to Close friend.'
       : data.people.length ? 'No matches.' : 'No people yet. Import your contacts in Settings.';
     return `
-      <header class="head-row"><h1>People <span class="count">${data.people.length}</span></h1><button type="button" class="sec-add" data-act="new-person" aria-label="Add a person">+</button></header>
+      <header class="head-row"><h1>People <span class="count">${data.people.length}</span></h1><button type="button" class="sec-add" data-act="new-person" aria-label="Add a person">${PLUS}</button></header>
       <input class="search" id="psearch" type="search" placeholder="Search names and notes" aria-label="Search people" value="${esc(ui.peopleQuery)}">
       <div class="chips-scroll filters" role="group" aria-label="People filter">${chips}</div>
       ${rows.length ? listCard(rows) : `<div class="allclear">${ui.peopleFilter === 'birthdays' && data.people.length ? 'No birthdays saved yet.' : empty}</div>`}
@@ -2114,7 +2116,7 @@ import * as TK from './tasks.js';
   function viewRewards() {
     const tab = ui.rwTab || 'use';
     const body = tab === 'use' ? rwToUse() : tab === 'points' ? rwPoints() : rwCards();
-    return `<header class="head-row"><h1>Rewards</h1><button type="button" class="sec-add" data-act="rw-add-card" aria-label="Add a card">+</button></header>
+    return `<header class="head-row"><h1>Rewards</h1><button type="button" class="sec-add" data-act="rw-add-card" aria-label="Add a card">${PLUS}</button></header>
       <div class="seg3" role="group" aria-label="Rewards view">${RW_TABS.map(([k, l]) => `<button type="button" data-act="rw-tab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>
       ${body}`;
   }
@@ -3059,7 +3061,8 @@ import * as TK from './tasks.js';
   // The + button opens an Add menu (the tab bar stays put): pick what to add, or type a quick task.
   const capClose = () => { capForm.classList.add('collapsed'); capInput.value = ''; parsedEl.innerHTML = ''; capInput.blur(); };
   const ADD_KINDS = [['task', 'Task', 'check', 'k-task'], ['home', 'Home', 'home', 'k-home'], ['habit', 'Routine', 'repeat', 'k-habit'],
-    ['med', 'Medication', 'pill', 'k-med'], ['person', 'Person', 'people', 'k-people'], ['credit', 'Credit', 'card', 'k-credit']];
+    ['med', 'Medication', 'pill', 'k-med'], ['person', 'Person', 'people', 'k-people'], ['credit', 'Credit', 'card', 'k-credit'],
+    ['meal', 'Dinner', 'fork', 'k-meal'], ['trip', 'Trip', 'suitcase', 'k-trip'], ['show', 'TV show', 'tv', 'k-show']];
   function openAddMenu() {
     sheet.innerHTML = `<form method="dialog" class="add-menu">
       <h3>Add</h3>
@@ -3080,6 +3083,13 @@ import * as TK from './tasks.js';
       else if (k === 'med') openTask({ kind: 'med', repeat: 'daily', time: '08:00', nag: 1, nag_mode: 'hourly' });
       else if (k === 'person') openPerson({ name: '' });
       else if (k === 'credit') openAddCredit();
+      else if (k === 'trip') openTrip({});
+      else if (k === 'show') openShowSearch();
+      else if (k === 'meal') { // the next night without a plan, starting tonight
+        const t0 = todayYmd(); let d = t0;
+        for (let i = 0; i < 60 && (data.meals || []).some((m) => m.date === d); i++) d = TK.addDays(d, 1);
+        openMeal(d);
+      }
     });
     const quick = form.quick, tags = form.querySelector('.add-parsed');
     const go = form.querySelector('.add-go');
