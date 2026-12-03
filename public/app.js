@@ -574,7 +574,9 @@ import * as TK from './tasks.js';
       return `<button type="button" class="habit${on ? ' on' : pastCutoff(t) ? ' past' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''}</button>`; });
     const medChips = medSlotsToday().filter((x) => !(x.log && x.log.status === 'skipped')).map((x) => { const on = !!x.log; const due = !on && x.at < now;
       return `<button type="button" class="habit${on ? ' on' : pastCutoff(taskById(x.med.id)) ? ' past' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
-    const chips = [...medChips, ...habitChips].filter((c) => !c.includes('habit past')); // past their "Until" time: hidden (still in Lists)
+    const allChips = [...medChips, ...habitChips];
+    const chips = allChips.filter((c) => !c.includes('habit past')); // past their "Until" time: only with Show done
+    const pastN = allChips.length - chips.length;
     const doneChips = chips.filter((c) => c.includes('habit on')).length;
     const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3${AREAS[i.area] ? ` · ${esc(AREAS[i.area])}` : ''}`,
       open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` } }));
@@ -587,8 +589,8 @@ import * as TK from './tasks.js';
       ...(data.home_tasks || []).filter((t) => (data.home_log || []).some((l) => l.task_id === t.id && l.date === T && !l.skipped)).map((t) => doneRow('home', 'k-home', t.name, `data-act="home-open" data-id="${t.id}"`)),
       ...[...peopleTasks, ...showsAll()].filter((t) => taskLog(t).some((l) => l.occ === T && l.status !== 'skipped')).map((t) => doneRow(t.kind === 'show' ? 'tv' : t.kind === 'birthday' ? 'balloon' : 'heart', t.kind === 'show' ? 'k-show' : t.kind === 'birthday' ? 'k-bday' : 'k-people', t.title, `data-act="${t.kind === 'show' ? 'show-open' : 'task-open'}" data-id="${t.id}"`)),
     ];
-    const doneN = doneRows.length + doneChips;
-    const shownChips = ui.todayDone ? chips : chips.filter((c) => !c.includes('habit on'));
+    const doneN = doneRows.length + doneChips + pastN;
+    const shownChips = ui.todayDone ? allChips : chips.filter((c) => !c.includes('habit on'));
     const todayRows = [...lateRows, ...top3, ...todayEntries.map((x) => x.html)];
     // The rest of today by part of the day; things with no time go first
     const partOf = (x) => { if (x.at === null) return 0; const hh = new Date(x.at).getHours(); return hh < 12 ? 1 : hh < 17 ? 2 : 3; };
@@ -614,7 +616,7 @@ import * as TK from './tasks.js';
       ${viewSetup()}
       <section aria-label="Today">${head(`Today <span class="n">${todayRows.length + chips.length - doneChips || ''}</span>`, { key: 'rest', extra: doneN ? `<button type="button" class="link tdone-tog" data-act="today-done" aria-pressed="${!!ui.todayDone}">${ui.todayDone ? 'Hide' : 'Show'} done (${doneN})</button>` : '' })}
         ${isCol('rest') || !lateRows.length ? '' : `<div class="late-box"><h3>${lateRows.length} late</h3>${listCard(lateShown, { keepWhen: true })}${lateRows.length > 3 ? `<button type="button" class="link late-more" data-act="late-more">${ui.lateAll ? 'Show less' : `Show ${lateRows.length - 3} more`}</button>` : ''}</div>`}
-        ${isCol('rest') || !chips.length ? '' : `<h3 class="tpart">Routines <span class="n">${doneChips} of ${chips.length}</span></h3>${shownChips.length ? `<div class="routines">${shownChips.join('')}</div>` : ''}`}
+        ${isCol('rest') || !shownChips.length && !chips.length ? '' : `<h3 class="tpart">Routines <span class="n">${doneChips} of ${chips.length}</span></h3>${shownChips.length ? `<div class="routines">${shownChips.join('')}</div>` : ''}`}
         ${isCol('rest') || !ui.todayDone || !doneRows.length ? '' : `<h3 class="tpart">Done today</h3>${listCard(doneRows)}`}
         ${isCol('rest') ? '' : partHtml ? partHtml : lateRows.length || chips.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
