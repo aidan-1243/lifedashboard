@@ -415,10 +415,10 @@ import * as TK from './tasks.js';
   const isFolded = (k, def = false) => (def ? !collapsed.has(`+${k}`) : collapsed.has(k));
   // Drawn, not typed: a "+" character sits off-center in the circle on some fonts
   const PLUS = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  function head(title, { key, add, addLabel, def = false } = {}) {
+  function head(title, { key, add, addLabel, def = false, extra = '' } = {}) {
     const t = key ? `<button type="button" class="sec-toggle" data-act="toggle-sec" data-key="${key}"${def ? ' data-def="1"' : ''} aria-expanded="${!isFolded(key, def)}">${title}${chev}</button>` : title;
     const addIcon = add === 'go-meals' ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.fork}</svg>` : PLUS;
-    return `<div class="sec-head"><h2>${t}</h2>${add ? `<button type="button" class="sec-add" data-act="${add}" aria-label="${esc(addLabel || 'Add')}">${addIcon}</button>` : ''}</div>`;
+    return `<div class="sec-head"><h2>${t}</h2>${extra}${add ? `<button type="button" class="sec-add" data-act="${add}" aria-label="${esc(addLabel || 'Add')}">${addIcon}</button>` : ''}</div>`;
   }
   const sectionH = (...a) => section(...a);
   const section = (title, rows, empty, opt = {}) => rows.length || empty
@@ -579,6 +579,16 @@ import * as TK from './tasks.js';
     const top3 = open.filter((i) => i.top3 && !i.due_at).slice(0, 3).map((i) => trow({ icon: 'check', cls: 'k-task', title: esc(i.title), meta: `Top 3${AREAS[i.area] ? ` · ${esc(AREAS[i.area])}` : ''}`,
       open: `data-act="edit" data-id="${i.id}"`, done: { attrs: `data-act="done" data-id="${i.id}"`, label: `Done: ${i.title}` } }));
     const todayEntries = entriesFor(ymd(sod), true);
+    // Done today: hidden unless "Show done" is on (checked chips hide too)
+    const T = ymd(sod);
+    const doneRow = (icon, cls, title, open) => `<li class="row trow tdone"><div class="row-inner">${kindMark(icon, cls)}<button type="button" class="row-main" ${open}><div class="t t2">${esc(title)}</div></button></div></li>`;
+    const doneRows = [
+      ...data.items.filter((i) => i.status === 'done' && i.done_at && Date.parse(i.done_at) >= +sod).map((i) => { const [ic, cl] = itemIcon(i); return doneRow(ic, cl, i.title, `data-act="edit" data-id="${i.id}"`); }),
+      ...(data.home_tasks || []).filter((t) => (data.home_log || []).some((l) => l.task_id === t.id && l.date === T && !l.skipped)).map((t) => doneRow('home', 'k-home', t.name, `data-act="home-open" data-id="${t.id}"`)),
+      ...[...peopleTasks, ...showsAll()].filter((t) => taskLog(t).some((l) => l.occ === T && l.status !== 'skipped')).map((t) => doneRow(t.kind === 'show' ? 'tv' : t.kind === 'birthday' ? 'balloon' : 'heart', t.kind === 'show' ? 'k-show' : t.kind === 'birthday' ? 'k-bday' : 'k-people', t.title, `data-act="${t.kind === 'show' ? 'show-open' : 'task-open'}" data-id="${t.id}"`)),
+    ];
+    const doneN = doneRows.length + doneChips;
+    const shownChips = ui.todayDone ? chips : chips.filter((c) => !c.includes('habit on'));
     const todayRows = [...lateRows, ...top3, ...todayEntries.map((x) => x.html)];
     // The rest of today by part of the day; things with no time go first
     const partOf = (x) => { if (x.at === null) return 0; const hh = new Date(x.at).getHours(); return hh < 12 ? 1 : hh < 17 ? 2 : 3; };
@@ -602,9 +612,10 @@ import * as TK from './tasks.js';
       </header>
       <div class="week" role="list" aria-label="Next 7 days">${days}</div>
       ${viewSetup()}
-      <section aria-label="Today">${head(`Today <span class="n">${todayRows.length + chips.length - doneChips || ''}</span>`, { key: 'rest' })}
+      <section aria-label="Today">${head(`Today <span class="n">${todayRows.length + chips.length - doneChips || ''}</span>`, { key: 'rest', extra: doneN ? `<button type="button" class="link tdone-tog" data-act="today-done" aria-pressed="${!!ui.todayDone}">${ui.todayDone ? 'Hide' : 'Show'} done (${doneN})</button>` : '' })}
         ${isCol('rest') || !lateRows.length ? '' : `<div class="late-box"><h3>${lateRows.length} late</h3>${listCard(lateShown, { keepWhen: true })}${lateRows.length > 3 ? `<button type="button" class="link late-more" data-act="late-more">${ui.lateAll ? 'Show less' : `Show ${lateRows.length - 3} more`}</button>` : ''}</div>`}
-        ${isCol('rest') || !chips.length ? '' : `<h3 class="tpart">Routines <span class="n">${doneChips} of ${chips.length}</span></h3><div class="routines">${chips.join('')}</div>`}
+        ${isCol('rest') || !chips.length ? '' : `<h3 class="tpart">Routines <span class="n">${doneChips} of ${chips.length}</span></h3>${shownChips.length ? `<div class="routines">${shownChips.join('')}</div>` : ''}`}
+        ${isCol('rest') || !ui.todayDone || !doneRows.length ? '' : `<h3 class="tpart">Done today</h3>${listCard(doneRows)}`}
         ${isCol('rest') ? '' : partHtml ? partHtml : lateRows.length || chips.length ? '' : `<div class="allclear">${synced ? 'Nothing else today. Enjoy it.' : 'Nothing yet. Calendar events appear once the Shortcut runs.'}</div>`}</section>
       <section aria-label="This week">${head(`This week <span class="n">${weekDays.reduce((n, x) => n + x.rows.length, 0) || ''}</span>`, { key: 'upcoming', add: 'go-meals', addLabel: 'Plan dinners' })}
         ${isCol('upcoming') ? '' : weekDays.length ? weekDays.map((x) => `<div class="tday"><button type="button" class="tday-h" data-act="day" data-date="${x.D}">${esc(x.d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</button>${listCard(x.rows, { keepWhen: true })}</div>`).join('') : '<div class="allclear">Nothing else this week.</div>'}</section>
@@ -3517,6 +3528,7 @@ import * as TK from './tasks.js';
       }
       else if (act === 'pfilter') { ui.peopleFilter = el.dataset.v; render(); }
       else if (act === 'toggle-done') { ui.showDone = !ui.showDone; render(); }
+      else if (act === 'today-done') { ui.todayDone = !ui.todayDone; render(); }
       else if (act === 'palette') { window.lifeTheme.setPalette(el.dataset.v); data.settings.palette = el.dataset.v; render(); await api('/api/settings', { method: 'PATCH', body: { palette: el.dataset.v } }); }
       else if (act === 'test-push') { await api('/api/test-push', { body: {} }); toast('Sent. Check your phone.'); }
       else if (act === 'briefing') { if (el.disabled) return; el.disabled = true; setTimeout(() => { el.disabled = false; }, 10000); const r = await api('/api/run-cron', { body: { briefing: true } }); toast(r.briefing === 'sent' ? 'Briefing sent. Check your phone.' : `Briefing didn't send: ${r.briefing || 'unknown error'}`); }
