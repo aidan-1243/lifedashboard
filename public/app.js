@@ -2212,23 +2212,24 @@ import * as TK from './tasks.js';
     const byEnd = new Map();
     for (const x of dated) { const k = RW.ymd(x.info.end); if (!byEnd.has(k)) byEnd.set(k, []); byEnd.get(k).push(x); }
     const keys = [...byEnd.keys()].sort();
+    const byLeftThenName = (a, z) => (z.left || 0) - (a.left || 0) || String(a.b.name).localeCompare(String(z.b.name)); // biggest first, ties A–Z
     let h = '';
     if (keys.length) {
       const first = byEnd.get(keys[0]).reduce((a, x) => a + x.left, 0);
       h += `<section class="rw-hero"><div class="rw-big"><span class="rw-num">${RW.money(first)}</span><span>left to use by ${esc(rwDate(RW.parseDate(keys[0])))}</span></div></section>`;
     } else h += '<div class="allclear">Every credit is used. Nice.</div>';
     for (const k of keys) {
-      const items = byEnd.get(k).sort((a, z) => z.left - a.left);
+      const items = byEnd.get(k).sort(byLeftThenName);
       const d = RW.daysLeft(ctx, RW.parseDate(k));
       h += section(`Ends ${esc(rwDate(RW.parseDate(k)))} <span class="n">${esc(rwDays(d))} · ${esc(RW.money(items.reduce((a, x) => a + x.left, 0)))}</span>`, items.map((x) => rwCredRow(x, { when: false })));
     }
-    const yearly = open.filter((x) => !x.dated && x.b.period === 'anniversary');
+    const yearly = open.filter((x) => !x.dated && x.b.period === 'anniversary').sort(byLeftThenName);
     if (yearly.length) h += section('Each card year', yearly.map((x) => rwCredRow(x, { when: false })));
     const certs = RW.certList(ctx);
     if (certs.length) h += section('Certificates', certs.map(({ c, b, x, days }) => { const pot = RW.certPot(x, b); return `<li class="row">
       <button type="button" class="row-main" data-act="rw-ben" data-card="${esc(c.id)}" data-ben="${esc(b.id)}"><div class="t">${esc(b.name)}</div>
       <div class="meta">${esc(rwOwner(c))}'s ${esc(c.name)}${pot ? ` · worth ~${esc(RW.money(pot))}` : ''} · ${x.expires ? `<span class="${days <= 30 ? 'late' : ''}">expires ${esc(rwDate(RW.parseDate(x.expires)))}</span>` : 'no expiry set'}</div></button></li>`; }));
-    const fours = open.filter((x) => x.b.period === '4yr');
+    const fours = open.filter((x) => x.b.period === '4yr').sort(byLeftThenName);
     if (fours.length) h += section('Every 4 years', fours.map((x) => rwCredRow(x, { when: false })));
     return h;
   }
