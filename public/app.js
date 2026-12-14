@@ -570,10 +570,12 @@ import * as TK from './tasks.js';
     // Routines: today's habits and medication doses as tap-to-check chips (press and hold for details)
     const check = '<span class="hcheck" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span>';
     const pastCutoff = (t) => { const u = t && t.details && t.details.nag_until; return !!u && `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` >= u; };
-    const habitChips = myHabits().filter((t) => TK.isDueOn(t, ymd(sod))).map((t) => { const o = taskOcc(t); const on = !!(o && o.log && o.log.status !== 'skipped'); const st = streakOf(t).current;
-      return `<button type="button" class="habit${on ? ' on' : pastCutoff(t) ? ' past' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''}</button>`; });
+    // Same streak badge on every chip, routine or medication: shown from 2 in a row
+    const chipStreak = (t) => { const st = t ? streakOf(t).current : 0; return st > 1 ? `<span class="hstreak">${st} 🔥</span>` : ''; };
+    const habitChips = myHabits().filter((t) => TK.isDueOn(t, ymd(sod))).map((t) => { const o = taskOcc(t); const on = !!(o && o.log && o.log.status !== 'skipped');
+      return `<button type="button" class="habit${on ? ' on' : pastCutoff(t) ? ' past' : ''}" data-act="habit" data-id="${t.id}" aria-pressed="${on}">${check}${esc(t.title)}${chipStreak(t)}</button>`; });
     const medChips = medSlotsToday().filter((x) => !(x.log && x.log.status === 'skipped')).map((x) => { const on = !!x.log; const due = !on && x.at < now;
-      return `<button type="button" class="habit${on ? ' on' : pastCutoff(taskById(x.med.id)) ? ' past' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}</button>`; });
+      return `<button type="button" class="habit${on ? ' on' : pastCutoff(taskById(x.med.id)) ? ' past' : ''}" data-act="${on ? 'med-open' : 'med-take'}" data-id="${x.med.id}" data-slot="${x.slot}" aria-label="${esc(x.med.name)} ${esc(fmtSlot(x.slot))}${on ? ', taken' : ''}">${check}<span class="htime${due ? ' due' : ''}">${esc(fmtSlot(x.slot))}</span>${esc(x.med.name)}${chipStreak(x.med.task || taskById(x.med.id))}</button>`; });
     const allChips = [...medChips, ...habitChips];
     const chips = allChips.filter((c) => !c.includes('habit past')); // past their "Until" time: only with Show done
     const pastN = allChips.length - chips.length;
