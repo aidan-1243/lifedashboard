@@ -1081,6 +1081,7 @@ import * as TK from './tasks.js';
         <label class="tk-row tk-in" data-mk="title"><span data-mk-label>Meal</span><input name="title" value="${esc(ml.title || '')}" list="meal-list" maxlength="120" placeholder="Tacos"></label>
         ${recent.length ? `<div class="tk-row" data-mk="recent"><div class="chips-scroll filters" aria-label="Recent meals">${recent.map((r, i) => `<button type="button" data-recent="${i}">${esc(r.title)}</button>`).join('')}</div></div>` : ''}
         <label class="tk-row tk-in" data-mk="link"><span>Recipe</span><input name="link" type="url" value="${esc(ml.link || '')}" placeholder="https://"></label>
+        ${/^https:\/\//i.test(ml.link || '') ? `<a class="tk-row tk-link" data-mk="link" href="${esc(ml.link)}" target="_blank" rel="noopener"><span>Open recipe</span><span class="meta">›</span></a>` : ''}
         <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(ml.notes || '')}" maxlength="500" placeholder="thaw chicken in the morning"></label>
       </div>
       <datalist id="meal-list">${recent.map((r) => `<option value="${esc(r.title)}">`).join('')}</datalist>
