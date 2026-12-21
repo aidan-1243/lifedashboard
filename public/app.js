@@ -1079,10 +1079,9 @@ import * as TK from './tasks.js';
       <div class="tk-group">
         <div class="tk-row tk-kinds"><div class="filters" role="radiogroup" aria-label="Dinner plan">${Object.entries(MEAL_KINDS).map(([k, v]) => `<button type="button" data-kind="${k}" aria-pressed="${ml.kind === k}">${v}</button>`).join('')}</div></div>
         <label class="tk-row tk-in" data-mk="title"><span data-mk-label>Meal</span><input name="title" value="${esc(ml.title || '')}" list="meal-list" maxlength="120" placeholder="Tacos"></label>
-        ${recent.length ? `<div class="tk-row" data-mk="recent"><div class="chips-scroll filters" aria-label="Recent meals">${recent.map((r, i) => `<button type="button" data-recent="${i}">${esc(r.title)}</button>`).join('')}</div></div>` : ''}
         <label class="tk-row tk-in" data-mk="link"><span>Recipe</span><input name="link" type="url" value="${esc(ml.link || '')}" placeholder="https://"></label>
-        ${/^https:\/\//i.test(ml.link || '') ? `<a class="tk-row tk-link" data-mk="link" href="${esc(ml.link)}" target="_blank" rel="noopener"><span>Open recipe</span><span class="meta">›</span></a>` : ''}
-        <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(ml.notes || '')}" maxlength="500" placeholder="thaw chicken in the morning"></label>
+        ${/^https:\/\//i.test(ml.link || '') ? `<div class="tk-row" data-mk="link"><a class="btn ghost" href="${esc(ml.link)}" target="_blank" rel="noopener">Open recipe ↗</a></div>` : ''}
+        <label class="tk-row tk-in"><span>Notes</span><input name="notes" value="${esc(ml.notes || '')}" maxlength="500"></label>
       </div>
       <datalist id="meal-list">${recent.map((r) => `<option value="${esc(r.title)}">`).join('')}</datalist>
       <div class="lbl">Schedule</div>
@@ -1103,11 +1102,10 @@ import * as TK from './tasks.js';
       form.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
       form.querySelector('[data-mk="title"]').hidden = kind === 'skip';
       form.querySelector('[data-mk-label]').textContent = kind === 'out' ? 'Where' : kind === 'leftovers' ? 'From' : 'Meal';
-      form.querySelectorAll('[data-mk="recent"], [data-mk="link"]').forEach((el) => { el.hidden = kind !== 'cook'; });
+      form.querySelectorAll('[data-mk="link"]').forEach((el) => { el.hidden = kind !== 'cook'; });
     };
     sync();
     form.querySelectorAll('[data-kind]').forEach((b) => { b.onclick = () => { kind = b.dataset.kind; sync(); }; });
-    form.querySelectorAll('[data-recent]').forEach((b) => { b.onclick = () => { const r = recent[+b.dataset.recent]; form.title.value = r.title; if (r.link && !form.link.value) form.link.value = r.link; }; });
     form.querySelectorAll('[data-ml]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/meals/${date}/eaten`, { body: { eaten: b.dataset.ml === 'eat' ? 1 : 0 } }); sheet.close(); await refresh(); toast(b.dataset.ml === 'eat' ? 'Nice. Off Today for tonight' : 'Undone'); } catch (err) { toast(err.message); }
     }; });
