@@ -12,7 +12,6 @@ import * as TK from './tasks.js';
   const AREAS = { hoa: 'HOA', travel: 'Travel', work: 'Work' }; // no Home or People: those are their own lists
   const NAGS = { none: 'No reminder', once: 'Remind once', daily: 'Daily till done', hourly: 'Hourly till done', '15m': 'Every 15 min till done' };
   const NAG_SHORT = { daily: 'daily', hourly: 'hourly', weekly: 'weekly' };
-  const REPEATS = (n) => ({ 1: 'every day', 7: 'every week', 14: 'every 2 weeks', 30: 'every month', 90: 'every 3 months', 365: 'every year' }[n] || `every ${n} days`);
   const CHECKINS = { '': 'Not tracked', 14: 'Every 2 weeks', 30: 'Every month', 60: 'Every 2 months', 90: 'Every 3 months', 180: 'Every 6 months', 365: 'Once a year' };
   const DAY = 86400000;
 
@@ -121,6 +120,7 @@ import * as TK from './tasks.js';
     return n < 0 ? 'Late' : n === 0 ? 'Today' : n === 1 ? 'Tmrw' : n < 7 ? weekday(day) : day.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
   const daysBetween = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / DAY);
+  const plusDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; }; // (adding 24 hours is wrong when the clocks change)
   const areaClass = (a) => (a && AREAS[a] ? `a-${a}` : '');
   const initials = (name) => (name || '?').split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
   const hasTime = (iso) => { const d = new Date(iso); return !(d.getHours() === 9 && d.getMinutes() === 0); };
@@ -150,8 +150,9 @@ import * as TK from './tasks.js';
     const m = /(\d{2})-(\d{2})$/.exec(bday || '');
     if (!m) return null;
     const today = startOfDay();
-    let next = new Date(today.getFullYear(), +m[1] - 1, +m[2]);
-    if (next < today) next = new Date(today.getFullYear() + 1, +m[1] - 1, +m[2]);
+    const inYear = (yr) => new Date(yr, +m[1] - 1, Math.min(+m[2], new Date(yr, +m[1], 0).getDate())); // Feb 29 is Feb 28 in other years, as in tasks.js
+    let next = inYear(today.getFullYear());
+    if (next < today) next = inYear(today.getFullYear() + 1);
     const y = /^(\d{4})-/.exec(bday);
     return { days: daysBetween(today, next), date: next, turns: y ? next.getFullYear() - +y[1] : null };
   }
@@ -170,7 +171,18 @@ import * as TK from './tasks.js';
     toast.t = setTimeout(() => { toastEl.hidden = true; }, 4000);
   }
 
-  async function api(path, opts = {}) {
+  // A double tap sends the same change twice: while one is on its way (or just finished), the second gets the first one's answer.
+  let lastSend = null;
+  function api(path, opts = {}) {
+    const method = opts.method || (opts.body ? 'POST' : 'GET');
+    if (method === 'GET') return send(path, opts);
+    const key = `${method} ${path} ${JSON.stringify(opts.body)}`;
+    if (lastSend && lastSend.key === key && Date.now() < lastSend.until) return lastSend.out;
+    const mine = lastSend = { key, until: Infinity, out: send(path, opts) };
+    mine.out.then(() => { mine.until = Date.now() + 500; }, () => { mine.until = 0; });
+    return mine.out;
+  }
+  async function send(path, opts) {
     const headers = token ? { authorization: `Bearer ${token}` } : {};
     // Test copy only: act as another person (the server ignores this anywhere else).
     if (location.hostname === 'localhost') { try { const u = localStorage.getItem('life_dev_user'); if (u) headers['x-dev-user'] = u; } catch (_) { /* ignore */ } }
@@ -232,7 +244,7 @@ import * as TK from './tasks.js';
     if (AREAS[p.area]) t.push(`<span class="tag ${areaClass(p.area)}"><span class="adot"></span><strong>${AREAS[p.area]}</strong></span>`);
     if (p.due) t.push(`<span class="tag"><strong>${esc(relDue(p.due.toISOString()))}</strong></span>`);
     if (p.person) t.push(`<span class="tag">with <strong>${esc(p.person.name)}</strong></span>`);
-    if (p.repeat) t.push(`<span class="tag">repeats <strong>${REPEATS(p.repeat)}</strong></span>`);
+    if (p.repeat) t.push(`<span class="tag">repeats <strong>${esc(p.repeatLabel)}</strong></span>`);
     if (NAG_SHORT[p.nag]) t.push(`<span class="tag"><strong>${NAGS[p.nag]}</strong></span>`);
     if (p.kind === 'note') t.push('<span class="tag"><strong>Note</strong></span>');
     return t.join('');
@@ -429,7 +441,7 @@ import * as TK from './tasks.js';
 
   function viewToday() {
     const now = new Date();
-    const sod = startOfDay(now), eod = new Date(+sod + DAY), week = new Date(+sod + 7 * DAY);
+    const sod = startOfDay(now), eod = plusDays(sod, 1), week = plusDays(sod, 7);
     const open = data.items.filter((i) => i.status === 'open' && i.kind === 'task');
     const isNagging = (i) => i.due_at && new Date(i.due_at) <= now && !!NAG_SHORT[i.nag]
       && !(i.snooze_until && Date.parse(i.snooze_until) > Date.now());
@@ -454,7 +466,7 @@ import * as TK from './tasks.js';
 
     // week strip
     const days = Array.from({ length: 7 }, (_, i) => {
-      const d0 = new Date(+sod + i * DAY), d1 = new Date(+d0 + DAY);
+      const d0 = plusDays(sod, i), d1 = plusDays(d0, 1);
       const busy = eventsOn(d0, d1).length || open.some((it) => it.due_at && new Date(it.due_at) >= d0 && new Date(it.due_at) < d1);
       const bday = data.people.some((p) => p.bday_notify !== 0 && birthdayIn(p.birthday)?.days === i);
       // Month label over the first day, and over the 1st when a new month starts this week
@@ -476,7 +488,7 @@ import * as TK from './tasks.js';
       ${dismiss ? `<button type="button" class="tx" ${dismiss} aria-label="Hide for today">×</button>` : ''}
       ${later ? `<button type="button" class="tlater" ${later.attrs} hidden aria-label="${esc(later.label)}"></button>` : ''}</div></li>`;
     };
-    const tomorrowAt = (iso) => { const d = new Date(iso); const t = new Date(+sod + DAY); t.setHours(hasTime(iso) ? d.getHours() : 9, hasTime(iso) ? d.getMinutes() : 0, 0, 0); return t.toISOString(); };
+    const tomorrowAt = (iso) => { const d = new Date(iso); const t = plusDays(sod, 1); t.setHours(hasTime(iso) ? d.getHours() : 9, hasTime(iso) ? d.getMinutes() : 0, 0, 0); return t.toISOString(); };
     const at = (d, hhmm) => { const [hh, mm] = hhmm.split(':').map(Number); const x = parseDay(d); x.setHours(hh, mm, 0, 0); return +x; };
     const KIND_ORDER = { late: 0, holiday: 0.5, birthday: 1, pdate: 2, credit: 3, event: 4, home: 5, habit: 6, item: 7 };
     const itemIcon = (i) => (i.trip_id || i.source === 'wayfare' ? ['suitcase', 'k-trip'] : ['check', 'k-task']);
@@ -485,7 +497,7 @@ import * as TK from './tasks.js';
     const peopleTasks = (data.tasks || []).filter((t) => (t.kind === 'birthday' || t.kind === 'pdate') && !t.archived);
 
     function entriesFor(D, isToday) {
-      const d0 = parseDay(D), d1 = new Date(+d0 + DAY);
+      const d0 = parseDay(D), d1 = plusDays(d0, 1);
       const out = [];
       // Calendar events (finished ones drop off Today)
       for (const e of eventsOn(d0, d1)) {
@@ -505,7 +517,7 @@ import * as TK from './tasks.js';
           later: isToday ? { attrs: `data-act="snooze" data-id="${i.id}"`, label: 'Later' } : null }) });
       }
       // Medications: today they're chips in Routines; later days only the non-daily ones
-      if (!isToday) for (const m of (data.meds || []).filter((m) => !((m.freq || 'daily') === 'daily' && (+m.interval_n || 1) === 1))) {
+      if (!isToday) for (const m of (data.meds || []).filter((m) => m.once || !((m.freq || 'daily') === 'daily' && (+m.interval_n || 1) === 1))) {
         for (const slot of slotsOn(m, D)) out.push({ k: 'med', at: at(D, slot), html: trow({ when: fmtSlot(slot), icon: 'pill', cls: 'k-med', title: esc(m.name), meta: `Medication · ${esc(describeSchedule(m).split(' · ')[0])}`, open: `data-act="med-open" data-id="${m.id}"` }) });
       }
       // Habits: today they're chips in Routines (not shown on later days)
@@ -527,7 +539,9 @@ import * as TK from './tasks.js';
       // Birthdays and important dates (checked off = gone)
       for (const t of peopleTasks.filter((t) => TK.isDueOn(t, D))) {
         if (taskLog(t).some((l) => l.occ === D)) continue;
-        const yrs = /^\d{4}/.test(t.date) && !t.date.startsWith('2000') ? +D.slice(0, 4) - +t.date.slice(0, 4) : null;
+        // The year comes from the person's page: a task's date uses 2000 when no year is known
+        const src = t.kind === 'birthday' ? (data.people.find((p) => p.id === (t.details || {}).person_id) || {}).birthday : ((data.person_dates || []).find((x) => `pdate:${x.id}` === t.legacy_ref) || {}).date;
+        const yrs = /^\d{4}-/.test(src || '') ? +D.slice(0, 4) - +src.slice(0, 4) : null;
         out.push({ k: t.kind, at: null, html: trow({ icon: t.kind === 'birthday' ? 'balloon' : 'heart', cls: t.kind === 'birthday' ? 'k-bday' : 'k-people', title: esc(t.title),
           meta: t.kind === 'birthday' ? `Birthday${yrs ? ` · turns ${yrs}` : ''}` : `Important date${yrs ? ` · ${yrs} years` : ''}`,
           open: `data-act="task-open" data-id="${t.id}"`, done: { attrs: `data-act="task-done" data-id="${t.id}" data-occ="${D}"`, label: t.kind === 'birthday' ? `Wished them: ${t.title}` : `Done: ${t.title}` },
@@ -599,7 +613,7 @@ import * as TK from './tasks.js';
     const PARTS = ['Anytime today', 'This morning', 'This afternoon', 'Tonight'];
     const partHtml = PARTS.map((label, n) => { const rows = [...(n === 0 ? top3 : []), ...todayEntries.filter((x) => partOf(x) === n).map((x) => x.html)];
       return rows.length ? `<h3 class="tpart">${label}</h3>${listCard(rows, { keepWhen: true })}` : ''; }).join('');
-    const weekDays = Array.from({ length: 6 }, (_, i) => { const d = new Date(+sod + (i + 1) * DAY); return { d, D: ymd(d), rows: entriesFor(ymd(d), false).map((x) => x.html) }; }).filter((x) => x.rows.length);
+    const weekDays = Array.from({ length: 6 }, (_, i) => { const d = plusDays(sod, i + 1); return { d, D: ymd(d), rows: entriesFor(ymd(d), false).map((x) => x.html) }; }).filter((x) => x.rows.length);
 
     // catch up with
     const reach = data.people.map((p) => ({ p, s: checkinStatus(p) })).filter((x) => x.s && x.s.overdue)
@@ -706,8 +720,8 @@ import * as TK from './tasks.js';
   // Medications are tasks (kind "med"). The medication lists still read data.meds / data.med_logs,
   // so build those from the tasks in the shape they expect.
   function medsFromTasks() {
-    const mine = (data.tasks || []).filter((t) => t.kind === 'med' && (!data.me || t.user_id === data.me.id));
-    data.meds = mine.map((t) => { const sch = TK.asSchedule(t) || {}; const d = t.details || {};
+    const mine = (data.tasks || []).filter((t) => t.kind === 'med'); // yours, and any shared with you
+    data.meds = mine.map((t) => { const sch = TK.asSchedule(t) || { once: 1, start_date: t.date }; const d = t.details || {};
       return { id: t.id, task: t, name: t.title, dose: d.dose || null, notes: d.notes || null, ...sch, times: sch.times || t.time || '08:00', remind: t.nag ? 'hourly' : 'none', active: 1 }; });
     const ids = new Set(mine.map((t) => t.id));
     data.med_logs = (data.task_log || []).filter((l) => ids.has(l.task_id) && l.occ.length > 10)
@@ -736,7 +750,7 @@ import * as TK from './tasks.js';
 
   // ---------- tasks (the one task model; see docs/tasks-design.md) ----------
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const myHabits = () => (data.tasks || []).filter((t) => t.kind === 'habit' && (!data.me || t.user_id === data.me.id));
+  const myHabits = () => (data.tasks || []).filter((t) => t.kind === 'habit'); // yours, and any shared with you
   const taskById = (id) => (data.tasks || []).find((t) => t.id === id);
   const taskLog = (t) => (data.task_log || []).filter((l) => l.task_id === t.id);
   const TASK_MAIN = { habit: 'Done', task: 'Done', med: 'Taken', birthday: 'Wished them', pdate: 'Done', catchup: 'Talked' };
@@ -867,13 +881,13 @@ import * as TK from './tasks.js';
       <div class="lbl">Reminders</div>
       ${t.kind === 'birthday' ? `<div class="tk-group"><input type="checkbox" name="nag" hidden${t.nag ? ' checked' : ''}><a class="tk-row tk-link" href="#settings" data-sheet="close"><span class="meta">${t.nag ? 'Hourly on the day until wished' : 'No hourly reminder'} · set by circle in Settings</span><span class="meta">›</span></a></div>` : `<div class="tk-group">
         ${sw('nag', !!t.nag, 'Nag until done')}
-        ${t.kind === 'task' ? `<p class="hint tk-hint" data-tkshow="nagoff">${details.silent ? 'Off: no alerts.' : 'Off: one alert when it’s due.'}</p>` : ''}
-        <label class="tk-row tk-sub" data-tkshow="nag"><span>How often</span><select name="nag_mode">${opt([['hourly', 'Hourly'], ['daily', 'Daily'], ['weekly', 'Weekly']], t.nag_mode || 'hourly')}</select></label>
+        ${t.kind === 'task' ? `<p class="hint tk-hint" data-tkshow="nagoff">${details.silent && t.date ? 'Off: no alerts.' : 'Off: one alert when it’s due.'}</p>` : ''}
+        <label class="tk-row tk-sub" data-tkshow="nag"><span>How often</span><select name="nag_mode">${opt([['hourly', 'Hourly'], ['daily', 'Daily'], ...(t.kind === 'task' || t.nag_mode === 'weekly' ? [['weekly', 'Weekly']] : [])], t.nag_mode || 'hourly')}</select></label>
         ${t.kind === 'habit' || t.kind === 'med' ? `<label class="tk-row tk-sub" data-tkshow="naguntil"><span>Until</span><input type="time" name="nag_until" value="${esc(details.nag_until || '')}" aria-label="Stop reminding at"></label>
         <p class="hint tk-hint" data-tkshow="naguntil">No reminders from this time on. Leave empty to remind all day.</p>` : ''}
         <label class="tk-row tk-sub" data-tkshow="nagday"><span>On</span><select name="nag_dow">${opt(WEEKDAY_NAMES.map((d, i) => [i, d]), t.nag_dow ?? 1)}</select></label>
         <label class="tk-row tk-sub" data-tkshow="nagtime"><span>At</span><input type="time" name="nag_time" value="${esc(t.nag_time || '09:00')}"></label>
-        ${users.length > 1 ? `<label class="tk-row" data-tkshow="nag"><span>For</span><select name="remind_to">${opt([['', 'Me'], ...users.filter((u) => !data.me || u.id !== data.me.id).map((u) => [u.id, u.name]), [0, 'Both of us']], t.remind_to ?? '')}</select></label>` : ''}
+        ${users.length > 1 ? `<label class="tk-row" data-tkshow="nag"><span>For</span><select name="remind_to">${opt([...[...users].sort((a, z) => (data.me && z.id === data.me.id) - (data.me && a.id === data.me.id)).map((u) => [u.id === (t.user_id || (data.me || {}).id) ? '' : u.id, data.me && u.id === data.me.id ? 'Me' : u.name]), [0, 'Both of us']], t.remind_to ?? '')}</select></label>` : ''}
         ${users.length > 1 && t.kind !== 'habit' ? sw('shared', !!t.shared, `Shared with ${esc(others().map((u) => u.name).join(', '))}`) : ''}
       </div>`}
       ${isNew ? '' : `<div class="lbl">History</div>
@@ -888,8 +902,9 @@ import * as TK from './tasks.js';
     const form = sheet.querySelector('form');
     const show = () => {
       const has = (n) => form[n] && form[n].checked;
+      const mode = form.nag_mode ? form.nag_mode.value : ''; // birthdays have no "How often"
       const vis = { date: has('has_date'), time: has('has_date') && has('has_time') && form.repeat.value !== 'custom', custom: has('has_date') && form.repeat.value === 'custom',
-        nag: has('nag'), nagoff: !has('nag') && has('has_date'), nagday: has('nag') && form.nag_mode.value === 'weekly', nagtime: has('nag') && form.nag_mode.value !== 'hourly', naguntil: has('nag') && form.nag_mode.value === 'hourly' };
+        nag: has('nag'), nagoff: !has('nag') && has('has_date'), nagday: has('nag') && mode === 'weekly', nagtime: has('nag') && mode !== 'hourly', naguntil: has('nag') && mode === 'hourly' };
       form.querySelectorAll('[data-tkshow]').forEach((el) => { el.hidden = !vis[el.dataset.tkshow]; });
       const tr = form.querySelector('label.tk-row:has([name="has_time"])'); if (tr) tr.hidden = !vis.date || form.repeat.value === 'custom';
       const on = form.querySelector('[data-onlabel]'); if (on) on.textContent = form.repeat.value === 'never' ? 'On' : 'Starts'; // a repeating task's date is when it starts
@@ -901,8 +916,11 @@ import * as TK from './tasks.js';
       box.querySelector('.mpanel').innerHTML = medPanel(cst);
       box.querySelector('.msum').textContent = medSummary(cst);
     };
+    const pickedAs = () => JSON.stringify(medPickerSchedule(cst, ''));
+    const pickedBefore = pickedAs();
     drawCustom(); bindMedPicker(form.querySelector('.tk-custom'), cst, drawCustom);
-    form.addEventListener('change', (e) => { if (['has_date', 'has_time', 'repeat', 'nag', 'nag_mode'].includes(e.target.name)) show(); });
+    form.addEventListener('change', (e) => { if (['has_date', 'has_time', 'repeat', 'nag', 'nag_mode'].includes(e.target.name)) show();
+      if (e.target.name === 'remind_to' && e.target.value !== '' && form.shared) form.shared.checked = true; }); // they can only be reminded of what they can see
     show();
     if (t.kind === 'catchup' && person) bindEarlier(form, person, () => sheet.close());
     // Earlier dose: the last 7 days that had a dose scheduled, then that day's dose times
@@ -981,6 +999,8 @@ import * as TK from './tasks.js';
         const sch = medPickerSchedule(cst, body.date);
         if (sch.error) { toast(sch.error); return; }
         body.custom = { freq: sch.freq, interval_n: sch.interval_n, weekdays: sch.weekdays, month_days: sch.month_days, times: sch.times, dose_times: sch.dose_times };
+        // Repeat left as it was: keep it exactly (one with no time must not pick up the picker's 8am)
+        if (t.repeat === 'custom' && t.custom && pickedAs() === pickedBefore) body.custom = t.custom;
         if (sch.start_date) body.date = sch.start_date;
       }
       if (!body.title) { toast('Give it a name'); return; }
@@ -1015,7 +1035,7 @@ import * as TK from './tasks.js';
   const mealLine = (ml) => !ml ? '' : ml.kind === 'cook' ? ml.title : ml.kind === 'out' ? `Eating out${ml.title ? ` · ${ml.title}` : ''}` : ml.kind === 'leftovers' ? `Leftovers${ml.title ? ` · ${ml.title}` : ''}` : 'No dinner needed';
   // Evening calendar plans that might replace dinner at home (3pm or later, or all-day)
   const eveningPlans = (date) => {
-    const d0 = parseDay(date), d1 = new Date(+d0 + DAY);
+    const d0 = parseDay(date), d1 = plusDays(d0, 1);
     return data.events.filter((e) => !(e.pref && e.pref.hidden) && !e.all_day && new Date(e.start_at) >= d0 && new Date(e.start_at) < d1 && new Date(e.start_at).getHours() >= 15);
   };
   // Meal weeks run Sunday through Saturday; planning starts over each Sunday.
@@ -1623,8 +1643,9 @@ import * as TK from './tasks.js';
 
   // ---------- one day at a glance (tap a day in the week strip) ----------
   function openDay(date) {
-    const d0 = parseDay(date), d1 = new Date(+d0 + DAY);
-    const mmdd = date.slice(5);
+    const d0 = parseDay(date), d1 = plusDays(d0, 1);
+    const leapYear = new Date(d0.getFullYear(), 2, 0).getDate() === 29;
+    const isOn = (bday) => (bday || '').endsWith(date.slice(5)) || (!leapYear && date.endsWith('02-28') && (bday || '').endsWith('02-29'));
     const rows = [];
     // Rows are sorted at the end: all-day and untimed first, then by time of day
     const row = (when, title, meta, open, at = null, fest = null) => rows.push({ at, html: `<li class="row trow">${fest ? festTile(fest) : when ? timeTile(when, { event: 'k-event', med: 'k-med', item: 'k-task' }[open.split(':')[0]] || '') : kindMark({ event: 'calendar', med: 'pill', home: 'home', trip: 'suitcase', person: /birthday/i.test(title) ? 'balloon' : 'heart', item: 'calendar' }[open.split(':')[0]] || 'calendar', { med: 'k-med', person: /birthday/i.test(title) ? 'k-bday' : 'k-people', home: 'k-home', trip: 'k-travel' }[open.split(':')[0]] || '')}<button type="button" class="row-main" data-open="${esc(open)}"><div class="t">${esc(title)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</button></li>` });
@@ -1634,8 +1655,8 @@ import * as TK from './tasks.js';
     for (const t of data.items.filter((i) => i.status === 'open' && i.due_at && new Date(i.due_at) >= d0 && new Date(i.due_at) < d1)) row(hasTime(t.due_at) ? fmtShortTime(t.due_at) : '', t.title, itemMeta(t, { skipDue: true }), `item:${t.id}`, hasTime(t.due_at) ? Date.parse(t.due_at) : null);
     for (const m of (data.meds || []).filter((x) => medDueOn(x, date))) { for (const slot of slotsOn(m, date)) { const [hh, mm] = slot.split(':').map(Number); const t0 = new Date(d0); t0.setHours(hh, mm, 0, 0); row(fmtSlot(slot), m.name, `Medication${m.dose ? ` · ${esc(m.dose)}` : ''}`, `med:${m.id}`, +t0); } }
     for (const h of (data.home_tasks || []).filter((t) => homeInfo(t).due === date)) row('', h.name, `Home · ${esc(h.room || '')}`, `home:${h.id}`);
-    for (const p of data.people.filter((x) => x.bday_notify !== 0 && (x.birthday || '').endsWith(mmdd))) row('', `${p.name}'s birthday`, 'People', `person:${p.id}`);
-    for (const pd of (data.person_dates || []).filter((x) => x.date.endsWith(mmdd))) { const p = data.people.find((x) => x.id === pd.person_id); if (p && inCircle(p)) row('', `${p.name}: ${pd.label}`, 'People', `person:${p.id}`); }
+    for (const p of data.people.filter((x) => x.bday_notify !== 0 && isOn(x.birthday))) row('', `${p.name}'s birthday`, 'People', `person:${p.id}`);
+    for (const pd of (data.person_dates || []).filter((x) => isOn(x.date))) { const p = data.people.find((x) => x.id === pd.person_id); if (p && inCircle(p)) row('', `${p.name}: ${pd.label}`, 'People', `person:${p.id}`); }
     for (const t of (data.trips || []).filter((x) => x.start_date <= date && (x.end_date || x.start_date) >= date)) row('', t.name, 'Trip', `trip:${t.id}`);
     const ml = mealFor(date);
     sheet.innerHTML = `<form method="dialog">
@@ -2094,7 +2115,7 @@ import * as TK from './tasks.js';
       </div>
       <form class="setting" id="meal-form">
         <strong>Dinner planning</strong>
-        <p>A Sunday nudge if any of the next 7 nights don't have a dinner plan yet. Your plan for tonight also appears in the morning briefing.</p>
+        <p>A Sunday nudge if any night that week (Sun–Sat) doesn't have a dinner plan yet. Your plan for tonight also appears in the morning briefing.</p>
         <label class="field"><span>Sunday reminder at</span><select name="meal_plan_hour"><option value="-1"${s.meal_plan_hour === '-1' ? ' selected' : ''}>Off</option>${[9, 10, 12, 14, 16, 17, 18, 19].map((h) => `<option value="${h}"${(s.meal_plan_hour === undefined || s.meal_plan_hour === '' ? 16 : +s.meal_plan_hour) === h ? ' selected' : ''}>${new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`).join('')}</select></label>
       </form>
       <form class="setting" id="wrap-form">
@@ -2157,7 +2178,7 @@ import * as TK from './tasks.js';
   const rwPeople = () => (data.users || []).map((u) => u.id);
   const RW_ARTS = ['platinum', 'gold', 'graphite', 'palladium', 'brilliant', 'sapphire', 'freedom', 'ihg', 'discover', 'atmos', 'deltagold', 'venturex', 'prime', 'slate'];
   const rwChip = (c, cls = '') => `<span class="rw-chip art-${RW_ARTS.includes(c.art) ? c.art : 'slate'} ${cls}" aria-hidden="true"><b>${esc(c.mark || '')}</b></span>`;
-  const rwDate = (d) => `${RW.MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const rwDate = (d) => `${RW.MONTHS[d.getMonth()]} ${d.getDate()}${d.getFullYear() > new Date().getFullYear() + 1 ? `, ${d.getFullYear()}` : ''}`;
   // RW.daysLeft counts today (the last day = 1); show it the way People and Today count ("in 6 days")
   const rwDays = (n) => { const d = n - 1; return d <= 0 ? 'last day' : d === 1 ? 'ends tomorrow' : `${d} days left`; };
   const rwPill = (v) => `<span class="rw-pill ${v.k}">${esc(v.label)}</span>`;
@@ -2438,7 +2459,7 @@ import * as TK from './tasks.js';
   function creditPeriods(c, b) {
     const ctx = rwCtx(), today = startOfDay(), y = today.getFullYear();
     const out = [];
-    for (const yy of [y - 1, y]) for (const p of RW.benUse(ctx, c, b, yy).per) {
+    for (const yy of b.period === '4yr' ? [y] : [y - 1, y]) for (const p of RW.benUse(ctx, c, b, yy).per) {
       if (p.info.start > today) continue;
       const cur = p.info.start <= today && today <= p.info.end;
       const status = p.used >= p.cap - 0.004 && p.cap > 0 ? 'done' : p.used > 0.004 ? 'partial' : RW.isSnoozed(c, b, p.info) ? 'skipped' : cur ? 'open' : 'missed';
@@ -2475,7 +2496,7 @@ import * as TK from './tasks.js';
     const strip = st.periods.slice(-12);
     const yearUsed = u.total, yearCap = u.cap;
     const noun = PERIOD_NOUN[b.period] || 'period';
-    const status = !p ? 'No current period' : left > 0.004 ? `${RW.money(left)} left · ends ${rwDate(p.info.end)}${snoozed ? ' · hidden this time' : ''}` : `Used · resets ${rwDate(back)}`;
+    const status = !p ? 'No current period' : left > 0.004 ? `${RW.money(left)} left${b.period === '4yr' && !(p.used > 0) ? '' : ` · ends ${rwDate(p.info.end)}`}${snoozed ? ' · hidden this time' : ''}` : `Used · resets ${rwDate(back)}`;
     const amountTxt = `${RW.money(b.amount)} ${(RW.PERIOD_LABEL[b.period] || '').toLowerCase()}${b.amounts ? ` (${Object.entries(b.amounts).map(([m, a]) => `${RW.money(a)} in ${RW.MONTHS[+m - 1]}`).join(', ')})` : ''}`;
     sheet.innerHTML = `<form method="dialog" class="tk-sheet">
       <div class="tk-head"><span class="tk-icon">${kindMark('card', 'k-credit')}</span>
@@ -2532,7 +2553,7 @@ import * as TK from './tasks.js';
         else if (a === 'part') { const box = form.querySelector('.tk-part'); box.hidden = !box.hidden; if (!box.hidden) form.amount.focus(); }
         else if (a === 'log') { const amt = +form.amount.value; if (!(amt > 0)) { toast('Enter an amount'); return; } await rwLog(c.id, b.id, amt, form.date.value || todayYmd(), form.note.value.trim()); openCreditTask(c.id, b.id); }
         else if (a === 'snooze') { const sn = { ...(c.snoozed || {}) }; if (snoozed) delete sn[b.id]; else sn[b.id] = p.info.key; await rwPatch(c, { snoozed: sn }); sheet.close(); toast(snoozed ? 'Back in Credits' : `Hidden until ${rwDate(back)}`); }
-        else if (a === 'undo') { const lastLog = u.mine.filter((l) => l.period === p.info.key || (p.info.anniv && l.date && RW.parseDate(l.date) >= p.info.start)).sort((x, z) => String(z.date).localeCompare(String(x.date)) || String(z.id).localeCompare(String(x.id)))[0]; // newest first; same day: the later entry
+        else if (a === 'undo') { const lastLog = u.mine.filter((l) => l.period === p.info.key || b.period === '4yr' || (p.info.anniv && l.date && RW.parseDate(l.date) >= p.info.start)).sort((x, z) => String(z.date).localeCompare(String(x.date)) || String(z.id).localeCompare(String(x.id)))[0]; // newest first; same day: the later entry
           if (lastLog) { await api(`/api/rewards/logs/${lastLog.id}`, { method: 'DELETE' }); await refresh(); openCreditTask(c.id, b.id); toast('Undone'); } }
         else if (a === 'card') openRwCard(c.id);
         else if (a === 'hist') { const box = form.querySelector('.tk-all'); box.hidden = !box.hidden; }
@@ -2595,7 +2616,7 @@ import * as TK from './tasks.js';
   // ---------- kitchen display (#display): shared items only, for the HomeView hub ----------
   function viewDisplay() {
     const now = new Date(), today = startOfDay(now);
-    const up = data.events.filter((e) => e.shared && !(e.pref && e.pref.hidden) && !e.all_day && new Date(e.start_at) > now && new Date(e.start_at) < new Date(+today + 7 * DAY))[0];
+    const up = data.events.filter((e) => e.shared && !(e.pref && e.pref.hidden) && !e.all_day && new Date(e.start_at) > now && new Date(e.start_at) < plusDays(today, 7))[0];
     const inTxt = (d) => { const m = Math.round((d - now) / 60000); return m < 60 ? `in ${m}m` : m < 1440 ? `in ${Math.floor(m / 60)}h ${m % 60}m` : weekday(d, 'long'); };
     const trips = (data.trips || []).filter((t) => parseDay(t.end_date || t.start_date) >= today).sort((a, b) => (a.start_date < b.start_date ? -1 : 1)).slice(0, 3);
     const span = (t) => `${esc(parseDay(t.start_date).toLocaleDateString([], { month: 'short', day: 'numeric' }))}${t.end_date ? ` – ${esc(parseDay(t.end_date).toLocaleDateString([], { month: 'short', day: 'numeric' }))}` : ''}`;
@@ -2603,7 +2624,7 @@ import * as TK from './tasks.js';
     const [t0, ...tRest] = trips;
     const nights = Array.from({ length: 7 }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() + i); return d; });
     const home = (data.home_tasks || []).map((t) => ({ t, i: homeInfo(t) })).filter((x) => !x.i.completed && x.i.k < 7).sort((a, b) => a.i.k - b.i.k).slice(0, 3);
-    const hWhen = (k) => (k < 0 ? `${-k} day${k === -1 ? '' : 's'} late` : k === 0 ? 'Today' : weekday(new Date(+today + k * DAY)));
+    const hWhen = (k) => (k < 0 ? `${-k} day${k === -1 ? '' : 's'} late` : k === 0 ? 'Today' : weekday(plusDays(today, k)));
     return `<div class="dsp">
       <div class="dsp-l">
         <div class="dsp-top"><span>${esc(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span>${weather && weather.now ? `<span class="dsp-w">${weatherIcon(weather.now.text)}${esc(weather.now.temp)}° · ${esc(weather.now.text)}</span>` : ''}</div>
@@ -3149,7 +3170,7 @@ import * as TK from './tasks.js';
       const raw = quick.value.trim(); if (!raw) return;
       const p = parseCapture(raw, data.people);
       try {
-        const created = await api('/api/items', { body: { title: p.title, area: p.area, kind: p.kind, due_at: p.due ? p.due.toISOString() : null, nag: p.nag, repeat_days: p.repeat || null, person_id: p.person ? p.person.id : null } });
+        const created = await api('/api/items', { body: { title: p.title, area: p.area, kind: p.kind, due_at: p.due ? p.due.toISOString() : null, nag: p.nag, repeat_rule: p.rule, person_id: p.person ? p.person.id : null } });
         sheet.dataset.dirty = ''; sheet.close();
         await refresh();
         toast('Added', async () => { await api(`/api/items/${created.id}`, { method: 'DELETE' }); refresh(); });
@@ -3188,7 +3209,7 @@ import * as TK from './tasks.js';
     if (!raw) { capClose(); return; }
     const p = parseCapture(raw, data.people);
     try {
-      const created = await api('/api/items', { body: { title: p.title, area: p.area, kind: p.kind, due_at: p.due ? p.due.toISOString() : null, nag: p.nag, repeat_days: p.repeat || null, person_id: p.person ? p.person.id : null } });
+      const created = await api('/api/items', { body: { title: p.title, area: p.area, kind: p.kind, due_at: p.due ? p.due.toISOString() : null, nag: p.nag, repeat_rule: p.rule, person_id: p.person ? p.person.id : null } });
       capClose();
       await refresh();
       toast('Added', async () => { await api(`/api/items/${created.id}`, { method: 'DELETE' }); refresh(); });
@@ -3255,8 +3276,10 @@ import * as TK from './tasks.js';
 
   async function markDone(id) {
     const it = data.items.find((i) => i.id === id);
-    await api(`/api/items/${id}/done`, { body: {} });
-    const undo = remember(`Done: ${it ? it.title : 'Task'}`, { k: 'item', id, prev: { status: 'open', snooze_until: it ? it.snooze_until : null } }); // finishing never changes the date, so Undo doesn't either
+    const o = it && taskOcc(it.task);
+    const r = await api(`/api/items/${id}/done`, { body: { occ: o && !o.undated ? o.key : null } }); // exactly the one on the screen
+    if (r.already) { await refresh(); toast('Already done'); return; }
+    const undo = remember(`Done: ${it ? it.title : 'Task'}`, { k: 'item', id, prev: { status: 'open', occ: r.occ, snooze_until: it ? it.snooze_until : null } }); // finishing never changes the date, so Undo doesn't either
     await refresh();
     toast('Done', undo);
   }
@@ -3356,6 +3379,16 @@ import * as TK from './tasks.js';
   ['pointerup', 'pointercancel', 'pointerleave', 'pointermove'].forEach((ev) => app.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) clearTimeout(holdTimer); }));
   app.addEventListener('contextmenu', (e) => { if (e.target.closest('.habit')) e.preventDefault(); });
 
+  // Check-off: false for a double tap: this row is already on its way, or the list just redrew and another
+  // row slid under your finger. `oops` puts the row back if it fails.
+  let tapAt = { x: 0, y: 0 }, lastCheck = { x: 0, y: 0, t: 0 };
+  app.addEventListener('pointerdown', (e) => { tapAt = { x: e.clientX, y: e.clientY }; }, true);
+  const checkOff = (el) => {
+    const r = el.closest('.row') || el, now = Date.now();
+    if (r.classList.contains('completing') || (now - lastCheck.t < 700 && Math.hypot(tapAt.x - lastCheck.x, tapAt.y - lastCheck.y) < 24)) return false;
+    lastCheck = { ...tapAt, t: now }; r.classList.add('completing'); return true;
+  };
+  const oops = (err) => { app.querySelectorAll('.completing').forEach((r) => r.classList.remove('completing')); toast(err.message); };
   app.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -3379,21 +3412,21 @@ import * as TK from './tasks.js';
       const items = ids.map((x) => data.items.find((i) => i.id === x)).filter(Boolean);
       (async () => {
         // Each keeps its time of day (or 9am if it had none)
-        for (const it of items) { const t = new Date(it.due_at); const to = new Date(+startOfDay() + DAY); to.setHours(hasTime(it.due_at) ? t.getHours() : 9, hasTime(it.due_at) ? t.getMinutes() : 0, 0, 0); await api('/api/wrap/move', { body: { ids: [it.id], to: to.toISOString() } }); }
+        for (const it of items) { const t = new Date(it.due_at); const to = plusDays(startOfDay(), 1); to.setHours(hasTime(it.due_at) ? t.getHours() : 9, hasTime(it.due_at) ? t.getMinutes() : 0, 0, 0); await api('/api/wrap/move', { body: { ids: [it.id], to: to.toISOString() } }); }
         const undo = remember(`Moved ${plural(items.length, 'task')} to tomorrow`, { k: 'items', list: items.map((i) => ({ id: i.id, prev: i.repeat ? { moved: (i.task.details || {}).moved || null, snooze_until: i.snooze_until } : { due_at: i.due_at, snooze_until: i.snooze_until } })) });
         await refresh(); toast(`Moved ${plural(items.length, 'task')} to tomorrow`, undo);
       })().catch((err) => toast(err.message));
       return;
     }
     if (act === 'show-watched') { // logged on the episode's day; hides it from Today for both of you
-      (el.closest('.row') || el).classList.add('completing'); await new Promise((r) => setTimeout(r, 260));
+      if (!checkOff(el)) return; await new Promise((r) => setTimeout(r, 260));
       const log = (status) => api(`/api/tasks/${id}/log`, { body: { occ: el.dataset.occ, status } }).then(refresh);
-      log('done').then(() => toast('Watched', () => log('undo'))).catch((err) => toast(err.message)); return;
+      log('done').then(() => toast('Watched', () => log('undo'))).catch(oops); return;
     }
     if (act === 'task-done') {
       const t = taskById(id); if (!t) return;
-      (el.closest('.row') || el).classList.add('completing'); await new Promise((r) => setTimeout(r, 260));
-      taskDo(t, 'done', { key: el.dataset.occ }).catch((err) => toast(err.message)); return;
+      if (!checkOff(el)) return; await new Promise((r) => setTimeout(r, 260));
+      taskDo(t, 'done', { key: el.dataset.occ }).catch(oops); return;
     }
     if (act === 'ev-hide') {
       (el.closest('.row') || el).classList.add('completing');
@@ -3414,7 +3447,7 @@ import * as TK from './tasks.js';
     if (act === 'rw-use-all') {
       const c = rwCard(el.dataset.card), b = c && rwBen(c, el.dataset.ben);
       const p = b && RW.benUse(rwCtx(), c, b, startOfDay().getFullYear()).cur;
-      if (p) { (el.closest('.row') || el).classList.add('completing'); rwLog(c.id, b.id, Math.round((p.cap - p.used) * 100) / 100, todayYmd(), '').catch((err) => toast(err.message)); }
+      if (p && checkOff(el)) rwLog(c.id, b.id, Math.round((p.cap - p.used) * 100) / 100, todayYmd(), '').catch(oops);
       return;
     }
     if (act === 'backup') {
@@ -3440,7 +3473,7 @@ import * as TK from './tasks.js';
     if (act === 'push-off') { turnOffPush().catch((err) => toast(err.message)); return; }
     // A quick check-off animation before the list updates
     if (['done', 'home-done', 'med-take'].includes(act) || (act === 'habit' && !el.classList.contains('on'))) {
-      (el.closest('.row') || el).classList.add('completing');
+      if (!checkOff(el)) return;
       await new Promise((r) => setTimeout(r, 260));
     }
     try {
@@ -3536,7 +3569,7 @@ import * as TK from './tasks.js';
       else if (act === 'test-push') { await api('/api/test-push', { body: {} }); toast('Sent. Check your phone.'); }
       else if (act === 'briefing') { if (el.disabled) return; el.disabled = true; setTimeout(() => { el.disabled = false; }, 10000); const r = await api('/api/run-cron', { body: { briefing: true } }); toast(r.briefing === 'sent' ? 'Briefing sent. Check your phone.' : `Briefing didn't send: ${r.briefing || 'unknown error'}`); }
       else if (act === 'logout') logout();
-    } catch (err) { toast(err.message); }
+    } catch (err) { oops(err); }
   });
 
   let lastHash = location.hash;

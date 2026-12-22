@@ -18,6 +18,7 @@ export function medDueOn(med, date) {
   const start = med.start_date || (med.created_at || '').slice(0, 10) || date;
   const t = toUTC(date), s = toUTC(start);
   if (t < s) return false;
+  if (med.once) return t === s; // a one-time medication
   const n = Math.max(1, +med.interval_n || 1);
   const freq = med.freq || 'daily';
   if (freq === 'daily') return Math.round((t - s) / DAY) % n === 0;
@@ -78,6 +79,7 @@ export function describeSchedule(med) {
   const own = doseTimes(med);
   const base = baseTimes(med).map(fmtSlot).join(', ');
   const times = (count) => (count === 1 ? 'Once' : count === 2 ? 'Twice' : `${count} times`);
+  if (med.once) return `One time${base ? ` · ${base}` : ''}`;
   if (freq === 'daily') {
     const k = baseTimes(med).length || 1;
     return `${n === 1 ? `${times(k)} a day` : `Every ${n} days`}${base ? ` · ${base}` : ''}`;
@@ -97,10 +99,10 @@ export function describeSchedule(med) {
   return '';
 }
 
-// Next due date on or after `from` (searches up to ~13 months).
+// Next due date on or after `from`.
 export function nextDue(med, from) {
-  let t = toUTC(from);
-  for (let i = 0; i < 400; i++, t += DAY) {
+  let t = Math.max(toUTC(from), med.start_date ? toUTC(med.start_date) : 0);
+  for (let i = 0; i < 366 * 12; i++, t += DAY) {
     const d = new Date(t).toISOString().slice(0, 10);
     if (medDueOn(med, d)) return d;
   }

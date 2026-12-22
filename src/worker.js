@@ -8,7 +8,7 @@ import { sendWebPush } from './webpush.js';
 import * as RW from '../public/rewards.js';
 import * as TK from '../public/tasks.js';
 
-const ITEM_FIELDS = ['title', 'notes', 'area', 'kind', 'due_at', 'nag', 'repeat_days', 'top3', 'person_id', 'status', 'snooze_until', 'shared', 'trip_id', 'moved'];
+const ITEM_FIELDS = ['title', 'notes', 'area', 'kind', 'due_at', 'nag', 'repeat_days', 'top3', 'person_id', 'status', 'snooze_until', 'shared', 'trip_id', 'moved', 'occ'];
 const PERSON_FIELDS = ['name', 'birthday', 'phone', 'email', 'notes', 'checkin_days', 'bday_notify', 'circle'];
 
 // Your settings for synced calendar events live in event_prefs, keyed by the
@@ -214,21 +214,22 @@ function authorized(req, env) {
 
 const nowIso = () => new Date().toISOString();
 
+const partsFmt = {}; // one formatter per time zone: making them is slow
 function localParts(date, tz) {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = (partsFmt[tz] ||= new Intl.DateTimeFormat('en-US', {
     timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short',
-  }).formatToParts(date);
+  })).formatToParts(date);
   const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, wd: p.weekday, date: `${p.year}-${p.month}-${p.day}` };
 }
 
 // Local wall-clock time in tz -> Date (UTC).
 function zonedToUtc(y, m, d, h, min, tz) {
-  const guess = Date.UTC(y, m - 1, d, h, min);
-  const p = localParts(new Date(guess), tz);
-  const asUtc = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min);
-  return new Date(guess - (asUtc - guess));
+  const wall = Date.UTC(y, m - 1, d, h, min);
+  const offsetAt = (t) => { const p = localParts(new Date(t), tz); return Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - t; };
+  // Twice: on the day the clocks change, the first guess can land on the wrong side of the change
+  return new Date(wall - offsetAt(wall - offsetAt(wall)));
 }
 
 function fmtTime(iso, tz) {
@@ -239,8 +240,9 @@ function daysUntilBirthday(bday, today) {
   const m = /(\d{2})-(\d{2})$/.exec(bday || '');
   if (!m) return null;
   const t = Date.UTC(today.y, today.m - 1, today.d);
-  let next = Date.UTC(today.y, +m[1] - 1, +m[2]);
-  if (next < t) next = Date.UTC(today.y + 1, +m[1] - 1, +m[2]);
+  const inYear = (y) => Date.UTC(y, +m[1] - 1, Math.min(+m[2], new Date(Date.UTC(y, +m[1], 0)).getUTCDate())); // Feb 29 is Feb 28 in other years, as in tasks.js
+  let next = inYear(today.y);
+  if (next < t) next = inYear(today.y + 1);
   return Math.round((next - t) / 86400000);
 }
 
@@ -291,6 +293,14 @@ function pick(body, fields) {
   return out;
 }
 
+function personFields(b) {
+  const out = pick(b, PERSON_FIELDS);
+  for (const k of ['name', 'birthday', 'phone', 'email', 'notes', 'circle']) if (out[k] != null) out[k] = String(out[k]);
+  if ('name' in out && !(out.name || '').trim()) delete out.name; // never save a blank name
+  if ('checkin_days' in out) out.checkin_days = Math.min(3650, Math.round(+out.checkin_days)) || null;
+  return out;
+}
+
 async function insertRow(env, table, data) {
   const keys = Object.keys(data);
   const sql = `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')}) RETURNING *`;
@@ -326,9 +336,13 @@ function todoFields(b, tz, prev = null) {
     if (b.due_at && Date.parse(b.due_at)) {
       const p = localParts(new Date(b.due_at), tz); const hm = `${pad2(p.h)}:${pad2(p.min)}`;
       Object.assign(out, { date: p.date, time: hm === '09:00' ? null : hm }); // 9:00 means "no time" (old convention)
+      if (prev && !prev.date) delete det.silent; // it had no reminder only because it had no date
     } else Object.assign(out, { date: null, time: null });
   }
-  if ('repeat_days' in b) {
+  if (b.repeat_rule) { // { repeat, custom } from quick add: "every friday", "monthly"...
+    const r = taskFields({ repeat: b.repeat_rule.repeat, custom: b.repeat_rule.custom });
+    Object.assign(out, { repeat: r.repeat, custom: r.custom });
+  } else if ('repeat_days' in b) {
     const n = Math.round(+b.repeat_days);
     Object.assign(out, n > 0 ? { repeat: 'custom', custom: JSON.stringify({ freq: 'daily', interval_n: Math.min(366, n) }) } : { repeat: 'never', custom: null });
   }
@@ -344,6 +358,7 @@ function todoFields(b, tz, prev = null) {
     if (v && v.occ && /^\d{4}-\d{2}-\d{2}$/.test(v.date || '')) det.moved = { occ: String(v.occ).slice(0, 16), date: v.date, time: /^\d{2}:\d{2}$/.test(v.time || '') ? v.time : null };
     else delete det.moved;
   }
+  if ('synced' in b) det.synced = b.synced; // what the last Wayfare sync sent (see syncItems)
   if ('snooze_until' in b) out.snooze_until = b.snooze_until && Date.parse(b.snooze_until) ? new Date(b.snooze_until).toISOString() : null;
   if ('shared' in b) out.shared = b.shared ? 1 : 0;
   out.details = JSON.stringify(det);
@@ -365,22 +380,26 @@ async function createTodo(env, b, uid, extra = {}) {
   return taskOut(row);
 }
 
+const OCC = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/;
 // Finish (or skip) the occurrence that's due now; an undated one-off is logged on today.
-async function completeTodo(env, id, uid, status = 'done') {
+// The app sends the occurrence it was showing (occ), so a second tap can't finish the next one too.
+async function completeTodo(env, id, uid, status = 'done', occ = null) {
   const t = await todoRow(env, 'id = ?', id);
   if (!t) return null;
   const today = localParts(new Date(), TZ(env)).date;
-  const o = TK.todoOcc(t, await todoLogs(env, id), today);
+  const logs = await todoLogs(env, id);
+  const o = TK.todoOcc(t, logs, today);
   if (!o || o.log) return { ok: true, already: true };
+  if (OCC.test(occ || '') && !o.undated) { if (logs.some((l) => l.occ === occ)) return { ok: true, already: true }; o.key = occ; }
   await env.DB.prepare(`INSERT INTO task_log (task_id, occ, status, at, by_user) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(task_id, occ) DO UPDATE SET status = excluded.status, at = excluded.at, by_user = excluded.by_user`).bind(id, o.key, status, nowIso(), uid).run();
   await env.DB.prepare('UPDATE tasks SET snooze_until = NULL WHERE id = ?').bind(id).run();
   return { ok: true, occ: o.key };
 }
-// Undo the last completion
-async function reopenTodo(env, id) {
-  const last = await env.DB.prepare('SELECT occ FROM task_log WHERE task_id = ? ORDER BY occ DESC LIMIT 1').bind(id).first();
-  if (last) await env.DB.prepare('DELETE FROM task_log WHERE task_id = ? AND occ = ?').bind(id, last.occ).run();
+// Undo a completion: that exact one, or (older callers) the last one made
+async function reopenTodo(env, id, occ = null) {
+  if (!occ) occ = ((await env.DB.prepare('SELECT occ FROM task_log WHERE task_id = ? ORDER BY at DESC, occ DESC LIMIT 1').bind(id).first()) || {}).occ;
+  if (occ) await env.DB.prepare('DELETE FROM task_log WHERE task_id = ? AND occ = ?').bind(id, occ).run();
   await clearTodoNags(env, id);
   return { ok: true };
 }
@@ -404,23 +423,20 @@ async function updateTodo(env, id, b, uid) {
   const f = todoFields(b, TZ(env), prev);
   if ('title' in f && !f.title) delete f.title;
   const row = await updateRow(env, 'tasks', id, f);
-  if ('due_at' in b || 'moved' in b || 'nag' in b) await clearTodoNags(env, id);
+  // Reminders start over only when the time or the reminder really changed
+  if ('moved' in b || ['date', 'time', 'nag', 'nag_mode', 'nag_time'].some((k) => k in f && String(f[k] ?? '') !== String(prev[k] ?? ''))) await clearTodoNags(env, id);
   if (b.status === 'done') await completeTodo(env, id, uid);
-  if (b.status === 'open') await reopenTodo(env, id);
+  if (b.status === 'open') await reopenTodo(env, id, OCC.test(b.occ || '') ? b.occ : null);
   return taskOut(row);
 }
-// Create or update by an outside id (Wayfare booking, document renewal...). `reopen` puts a
-// finished one back on the list (a renewal whose date changed, a new month's backup).
-async function upsertTodo(env, ref, b, uid, { reopen = false, onlyCreate = false } = {}) {
+// Create a task under an outside id (document renewal, monthly backup...). If it's already there:
+// left alone, or with `reopen` updated and put back on the list even if it was finished or deleted.
+async function upsertTodo(env, ref, b, uid, { reopen = false } = {}) {
   const prev = await todoRow(env, 'legacy_ref = ?', ref);
   if (!prev) return createTodo(env, b, uid, { legacy_ref: ref });
-  if (onlyCreate) return prev;
-  const f = todoFields(b, TZ(env), prev);
-  await updateRow(env, 'tasks', prev.id, { ...f, archived: 0 });
-  const done = !!TK.todoOcc(prev, await todoLogs(env, prev.id), localParts(new Date(), TZ(env)).date)?.log;
-  if (b.status === 'done' && !done) await completeTodo(env, prev.id, uid);
-  else if ((b.status === 'open' || reopen) && done) await reopenTodo(env, prev.id);
-  if ('due_at' in b && b.due_at !== undefined) await clearTodoNags(env, prev.id);
+  if (!reopen) return prev;
+  await updateRow(env, 'tasks', prev.id, { ...todoFields(b, TZ(env), prev), archived: 0 });
+  await reopenTodo(env, prev.id);
   return prev;
 }
 
@@ -448,8 +464,11 @@ async function openTodos(env, uid, local, tz, mode = 'mine') {
 async function handleApi(req, env, url, ctx, uid) {
   const path = url.pathname.replace(/\/$/, '');
   const method = req.method;
-  const body = ['POST', 'PATCH', 'PUT'].includes(method) && (req.headers.get('content-type') || '').includes('json') ? await req.json() : null;
-  let m;
+  let body = null, m;
+  if (['POST', 'PATCH', 'PUT'].includes(method) && (req.headers.get('content-type') || '').includes('json')) {
+    body = await req.json().catch(() => undefined);
+    if (body === null || typeof body !== 'object') return json({ error: 'That request could not be read' }, 400);
+  }
 
   if (path === '/api/state' && method === 'GET') {
     const homeP = loadHome(env);
@@ -510,7 +529,7 @@ async function handleApi(req, env, url, ctx, uid) {
     if (method === 'PATCH') return json(await updateTodo(env, +m[1], pick(body, ITEM_FIELDS), uid));
     if (method === 'DELETE') { await env.DB.prepare('UPDATE tasks SET archived = 1 WHERE id = ?').bind(+m[1]).run(); return json({ ok: true }); }
   }
-  if ((m = /^\/api\/items\/(\d+)\/done$/.exec(path)) && method === 'POST') return json(await completeTodo(env, +m[1], uid));
+  if ((m = /^\/api\/items\/(\d+)\/done$/.exec(path)) && method === 'POST') return json(await completeTodo(env, +m[1], uid, 'done', body && body.occ));
   if ((m = /^\/api\/items\/(\d+)\/snooze$/.exec(path)) && method === 'POST') {
     const until = Date.parse(body && body.until) || Date.now() + (+(body && body.minutes) || 60) * 60000;
     await env.DB.prepare('UPDATE tasks SET snooze_until = ? WHERE id = ?').bind(new Date(Math.max(until, Date.now() + 60000)).toISOString(), +m[1]).run();
@@ -519,7 +538,7 @@ async function handleApi(req, env, url, ctx, uid) {
 
   // People
   if (path === '/api/people' && method === 'POST') {
-    const data = pick(body, PERSON_FIELDS);
+    const data = personFields(body);
     if (!data.name) return json({ error: 'name required' }, 400);
     const created = await insertRow(env, 'people', { ...data, user_id: uid });
     await syncPeopleTasks(env, uid, created.id);
@@ -527,9 +546,14 @@ async function handleApi(req, env, url, ctx, uid) {
   }
   if ((m = /^\/api\/people\/(\d+)(\/contact(?:\/\d+)?)?$/.exec(path)) && !(await owns(env, 'people', +m[1], uid))) return notYours();
   if ((m = /^\/api\/people\/(\d+)$/.exec(path))) {
-    if (method === 'PATCH') { const r = await updateRow(env, 'people', +m[1], pick(body, PERSON_FIELDS)); await syncPeopleTasks(env, uid, +m[1]); return json(r); }
+    if (method === 'PATCH') { const r = await updateRow(env, 'people', +m[1], personFields(body)); await syncPeopleTasks(env, uid, +m[1]); return json(r); }
     if (method === 'DELETE') {
-      await env.DB.prepare('DELETE FROM people WHERE id = ?').bind(+m[1]).run();
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM gifts WHERE person_id = ?').bind(+m[1]),
+        env.DB.prepare('DELETE FROM person_dates WHERE person_id = ?').bind(+m[1]),
+        env.DB.prepare('UPDATE tasks SET archived = 1 WHERE legacy_ref LIKE ?').bind(`x:gift:${+m[1]}:%`),
+        env.DB.prepare('DELETE FROM people WHERE id = ?').bind(+m[1]),
+      ]);
       await syncPeopleTasks(env, uid, +m[1]);
       return json({ ok: true });
     }
@@ -794,8 +818,19 @@ async function handleApi(req, env, url, ctx, uid) {
   if ((m = /^\/api\/tasks\/(\d+)$/.exec(path))) {
     if (method === 'PATCH') {
       const before = await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(+m[1]).first();
-      const fields = taskFields(body || {});
+      const fields = taskFields(body);
+      if ('title' in fields && !fields.title) delete fields.title;
+      // A quick-added task had no reminder only because it had no date
+      if (fields.date && !before.date && 'details' in fields) { const d = readJson(fields.details) || {}; delete d.silent; fields.details = JSON.stringify(d); }
       const row = await updateRow(env, 'tasks', +m[1], fields);
+      // Finished early, then put on a different schedule: count it on the day you did it, or the days until then are skipped
+      if (row.kind === 'task' && ['date', 'repeat', 'custom'].some((k) => k in fields && String(fields[k] ?? '') !== String(before[k] ?? ''))) {
+        const tz = TZ(env), today = localParts(new Date(), tz).date;
+        for (const l of await todoLogs(env, row.id)) if (l.occ.slice(0, 10) > today) {
+          const p = localParts(new Date(l.at), tz);
+          await env.DB.prepare('UPDATE OR REPLACE task_log SET occ = ? WHERE task_id = ? AND occ = ?').bind(`${p.date} ${pad2(p.h)}:${pad2(p.min)}`, row.id, l.occ).run();
+        }
+      }
       // An everyday task whose schedule or reminder changed starts its reminders over
       if (row && row.kind === 'task' && ['date', 'time', 'repeat', 'custom', 'nag', 'nag_mode', 'nag_time', 'nag_dow'].some((k) => k in fields && String(fields[k] ?? '') !== String(before[k] ?? ''))) await clearTodoNags(env, row.id);
       if ('nag' in (body || {}) && row && row.legacy_ref) {
@@ -977,6 +1012,7 @@ async function saveDocument(env, id, body, uid = 1) {
   if (!name || !expires) throw new Error('name and expires_on (YYYY-MM-DD) required');
   const months = Math.min(24, Math.max(1, +body.remind_months || 9));
   const notes = body.notes ? String(body.notes).slice(0, 500) : null;
+  const before = id && await env.DB.prepare('SELECT expires_on, remind_months FROM documents WHERE id = ?').bind(id).first();
   const doc = id
     ? await updateRow(env, 'documents', id, { name, expires_on: expires, remind_months: months, notes })
     : await insertRow(env, 'documents', { name, expires_on: expires, remind_months: months, notes, user_id: uid });
@@ -985,7 +1021,11 @@ async function saveDocument(env, id, body, uid = 1) {
   const [y, mo, d] = expires.split('-').map(Number);
   const when = new Date(Date.UTC(y, mo - 1 - months, d));
   const due = zonedToUtc(when.getUTCFullYear(), when.getUTCMonth() + 1, when.getUTCDate(), 9, 0, tz).toISOString();
-  await upsertTodo(env, `x:doc:${doc.id}`, { title: `Renew ${name}`, area: 'travel', due_at: due, nag: 'once', source: 'documents', notes: `Expires ${expires}` }, uid, { reopen: true });
+  const ref = `x:doc:${doc.id}`, title = `Renew ${name}`;
+  // Same dates: only the name could have changed. A renewal you've finished or deleted stays that way.
+  const task = before && before.expires_on === expires && before.remind_months === months && await todoRow(env, 'legacy_ref = ?', ref);
+  if (task) await updateTodo(env, task.id, { title }, uid);
+  else await upsertTodo(env, ref, { title, area: 'travel', due_at: due, nag: 'once', source: 'documents', notes: `Expires ${expires}` }, uid, { reopen: true });
   return doc;
 }
 
@@ -1015,6 +1055,7 @@ async function syncEvents(env, events, uid = 1) {
   if (!Array.isArray(events)) return { error: 'expected a list of events' };
   const sharedList = sharedCalendars(await getSettings(env, uid));
   const rows = events
+    .filter((e) => e && typeof e === 'object')
     .map((e) => ({
       title: e.title || '(untitled)', start: Date.parse(e.start), end: e.end ? Date.parse(e.end) : NaN, allDay: !!e.allDay,
       location: e.location ? String(e.location).slice(0, 200) : null,
@@ -1045,17 +1086,16 @@ async function captureText(env, raw, uid = 1) {
   if (!text) return reply("I didn't catch anything to add.", 400);
   const tz = env.TZ || 'America/Chicago';
   // The parser thinks in local wall-clock time: give it a clock shifted to your time zone, then shift back.
-  const now = new Date();
-  const p = localParts(now, tz);
-  const offset = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - Math.floor(now.getTime() / 60000) * 60000;
+  const p = localParts(new Date(), tz);
   const people = (await env.DB.prepare('SELECT id, name FROM people WHERE user_id = ?').bind(uid).all()).results;
-  const parsed = parseCapture(text, people, new Date(now.getTime() + offset));
-  const due = parsed.due ? new Date(parsed.due.getTime() - offset) : null;
+  const parsed = parseCapture(text, people, new Date(p.y, p.m - 1, p.d, p.h, p.min));
+  const w = parsed.due;
+  const due = w ? zonedToUtc(w.getFullYear(), w.getMonth() + 1, w.getDate(), w.getHours(), w.getMinutes(), tz) : null;
   await createTodo(env, {
     title: parsed.title, area: parsed.area, kind: parsed.kind, due_at: due ? due.toISOString() : null,
-    nag: parsed.nag, repeat_days: parsed.repeat || null, person_id: parsed.person ? parsed.person.id : null, source: 'siri',
+    nag: parsed.nag, repeat_rule: parsed.rule, person_id: parsed.person ? parsed.person.id : null, source: 'siri',
   }, uid);
-  const when = due ? new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(due) : null;
+  const when = due ? new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit', ...(due - Date.now() > 6 * 86400000 ? { month: 'long', day: 'numeric' } : {}) }).format(due) : null;
   const how = { hourly: 'reminding you hourly', daily: 'reminding you daily', '15m': 'reminding you every 15 minutes', once: 'one reminder' }[parsed.nag];
   return reply(`Added "${parsed.title}"${when ? `, ${when}` : ''}${due && how ? `, ${how}` : ''}.`);
 }
@@ -1113,8 +1153,16 @@ async function syncItems(env, body, uid = 1) {
   for (const i of items) {
     const ext = `${source}:${i.external_id}`;
     const trip = trips.find((t) => ext.startsWith(`${t.external_id}:`));
-    await upsertTodo(env, `x:${uid === 1 ? '' : `u${uid}:`}${ext}`, { title: i.title, notes: i.notes || null, area: i.area || 'travel', due_at: i.due_at || null,
-      nag: i.nag || 'hourly', source, status: i.done ? 'done' : 'open', ...(trip ? { trip_id: trip.id } : {}) }, uid);
+    const now = { title: i.title, notes: i.notes || null, area: i.area || 'travel', due_at: i.due_at || null, nag: i.nag || 'hourly',
+      status: i.done ? 'done' : 'open', ...(trip ? { trip_id: trip.id } : {}) };
+    const ref = `x:${uid === 1 ? '' : `u${uid}:`}${ext}`;
+    const prev = await todoRow(env, 'legacy_ref = ?', ref);
+    if (!prev) { await createTodo(env, { ...now, source, synced: now }, uid, { legacy_ref: ref }); continue; }
+    // Only what changed over there since the last sync, so your own edits, check-offs and deletes here stay
+    const was = (prev.details || {}).synced || {};
+    const changed = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== was[k]));
+    if (changed.status === 'open' && was.status !== 'done') delete changed.status;
+    if (Object.keys(changed).length) await updateTodo(env, prev.id, { ...changed, synced: now }, uid);
   }
   return { ok: true, synced: items.length };
 }
@@ -1173,7 +1221,7 @@ async function pushWeb(env, subs, { title, message, priority = 3, click, tag }) 
   let anyOk = false, lastErr = null;
   for (const sub of subs) {
     let r;
-    try { r = await sendWebPush(env, sub, payload, { urgency: priority >= 4 ? 'high' : 'normal', topic: tag ? tag.slice(0, 32) : undefined }); }
+    try { r = await sendWebPush(env, sub, payload, { urgency: priority >= 4 ? 'high' : 'normal', topic: tag ? tag.replace(/[^\w-]/g, '-').slice(0, 32) : undefined }); }
     catch (err) { r = { ok: false, error: `send failed: ${String((err && err.message) || err).slice(0, 150)}` }; }
     if (r.ok) { anyOk = true; await env.DB.prepare('UPDATE push_subs SET last_ok_at = ?, last_error = NULL WHERE id = ?').bind(nowIso(), sub.id).run(); }
     else if (r.gone) await env.DB.prepare('DELETE FROM push_subs WHERE id = ?').bind(sub.id).run(); // phone removed it
@@ -1204,7 +1252,7 @@ async function runCron(env, { force = false, only = null } = {}) {
     catch (err) { console.error('cron failed for user', u.id, err); report.people[u.id] = { error: String((err && err.message) || err) }; }
   }
   // After reminders, so an episode that just aired still gets its ping before the schedule moves on
-  try { report.shows = await refreshShows(env, users); } catch (err) { console.error('shows refresh failed', err); }
+  try { report.shows = await refreshShows(env); } catch (err) { console.error('shows refresh failed', err); }
   if (only && report.people[only]) Object.assign(report, report.people[only]);
   return report;
 }
@@ -1264,12 +1312,14 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
     const key = `todo:${t.id}:${uid}:${o.key}`;
     const n = nagRows[key];
     const mode = t.nag ? t.nag_mode : (t.details && t.details.silent ? 'none' : 'once');
+    // "Remind me later": the time you picked has come since the last alert
+    const again = n && t.snooze_until && Date.parse(t.snooze_until) > Date.parse(n.last_at);
     let send = false;
-    if (mode === 'once') send = !n;
+    if (mode === 'once') send = !n || again;
     else if (mode === 'hourly') send = !n || (now - Date.parse(n.last_at)) / 60000 >= 58;
     else if (mode === 'daily' || mode === 'weekly') {
       const [h, mi] = String(t.nag_time || '09:00').split(':').map(Number);
-      send = minutesNow >= h * 60 + mi && (mode === 'daily' || dow === (t.nag_dow ?? 1)) && (!n || localParts(new Date(n.last_at), tz).date !== local.date);
+      send = minutesNow >= h * 60 + mi && (mode === 'daily' || dow === (t.nag_dow ?? 1)) && (!n || again || localParts(new Date(n.last_at), tz).date !== local.date);
     }
     if (!send) continue;
     const d = t.details || {};
@@ -1484,6 +1534,7 @@ function taskFields(b) {
   if ('nag_dow' in b) out.nag_dow = b.nag_dow === null || b.nag_dow === '' ? null : Math.min(6, Math.max(0, Math.round(+b.nag_dow) || 0));
   if ('remind_to' in b) out.remind_to = b.remind_to === null || b.remind_to === '' ? null : Math.max(0, Math.round(+b.remind_to) || 0);
   if ('shared' in b) out.shared = b.shared ? 1 : 0;
+  if (out.remind_to != null) out.shared = 1; // the other person can only be reminded of a task they can see
   if ('sort' in b) out.sort = Math.round(+b.sort) || 0;
   return out;
 }
@@ -1495,8 +1546,10 @@ const taskOut = (t) => (t ? { ...t, details: readJson(t.details), custom: readJs
 async function loadTasks(env, uid) {
   const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE archived = 0 AND (user_id = ? OR shared = 1) ORDER BY sort, id').bind(uid).all();
   const ids = results.map((t) => t.id);
-  // (A subquery, not one ? per task: the database allows at most 100 bound values per query.)
-  const logs = ids.length ? (await env.DB.prepare(`SELECT id, task_id, occ, status, amount, at, how, who FROM task_log WHERE task_id IN (SELECT id FROM tasks WHERE archived = 0 AND (user_id = ? OR shared = 1)) AND occ >= date('now', '-750 days')`).bind(uid).all()).results : [];
+  // (A join, not one ? per task: the database allows at most 100 bound values per query.)
+  // Everyday tasks keep all their history: without its check-off, an old finished one would come back.
+  const logs = ids.length ? (await env.DB.prepare(`SELECT l.id, l.task_id, l.occ, l.status, l.amount, l.at, l.how, l.who FROM task_log l JOIN tasks t ON t.id = l.task_id
+    WHERE t.archived = 0 AND (t.user_id = ? OR t.shared = 1) AND (t.kind = 'task' OR l.occ >= date('now', '-750 days'))`).bind(uid).all()).results : [];
   return { tasks: results.map(taskOut), task_log: logs };
 }
 
@@ -1508,7 +1561,7 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
   if (!results.length) return [];
   const tasks = results.map(taskOut);
   const ids = tasks.map((t) => t.id);
-  const done = new Set((await env.DB.prepare(`SELECT task_id, occ FROM task_log WHERE task_id IN (SELECT value FROM json_each(?)) AND occ >= ?`).bind(JSON.stringify(ids), TK.addDays(local.date, -400)).all()).results.map((l) => `${l.task_id}|${l.occ}`));
+  const done = new Set((await env.DB.prepare(`SELECT l.task_id, l.occ FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE l.task_id IN (SELECT value FROM json_each(?)) AND (l.occ >= ? OR l.occ LIKE t.date || '%')`).bind(JSON.stringify(ids), TK.addDays(local.date, -400)).all()).results.map((l) => `${l.task_id}|${l.occ}`));
   const minutesNow = local.h * 60 + local.min;
   const dow = new Date(Date.UTC(local.y, local.m - 1, local.d)).getUTCDay();
   const sent = [];
@@ -1518,13 +1571,15 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
     if ((!t.repeat || t.repeat === 'never') && t.date && t.date < local.date) occs.push({ key: TK.occKey(t.date, t.time || ''), tm: '', late: true });
     const open = occs.filter((o) => !done.has(`${t.id}|${o.key}`) && (o.late || !o.tm || minutesNow >= +o.tm.slice(0, 2) * 60 + +o.tm.slice(3)));
     if (!open.length) continue;
+    const o = open[open.length - 1]; // the latest one due: an evening dose gets its own alert even if the morning one was never logged
     let key, first = true;
     if (t.nag_mode === 'daily' || t.nag_mode === 'weekly') {
       const [h, mi] = String(t.nag_time || '09:00').split(':').map(Number);
       if (minutesNow < h * 60 + mi) continue;
       if (t.nag_mode === 'weekly' && dow !== (t.nag_dow ?? 1)) continue;
       key = `task:${t.id}:${uid}:${local.date}`;
-      if (await env.DB.prepare('SELECT 1 FROM task_nags WHERE key = ?').bind(key).first()) continue;
+      const n = await env.DB.prepare('SELECT last_at FROM task_nags WHERE key = ?').bind(key).first();
+      if (n && !(t.snooze_until && Date.parse(t.snooze_until) > Date.parse(n.last_at))) continue; // already today (unless you snoozed it since)
     } else {
       if (open.every((o) => !o.tm && !o.late) && minutesNow < 9 * 60) continue; // date-only: start at 9am
       // Habits and meds can stop for the day at a set time ("Until"); late one-offs still nag
@@ -1532,15 +1587,12 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
       if (until && !open.some((o) => o.late) && minutesNow >= +until.slice(0, 2) * 60 + +until.slice(3)) continue;
       key = `task:${t.id}:${uid}:hourly`;
       const nag = await env.DB.prepare('SELECT last_at FROM task_nags WHERE key = ?').bind(key).first();
-      if (nag && (now - Date.parse(nag.last_at)) / 60000 < 58) continue;
       // A timed occurrence always gets its first reminder at its time (you chose it), even in
       // quiet hours; the repeats wait until quiet hours end.
-      const o0 = open[0];
-      const firstForThis = o0.tm && (!nag || Date.parse(nag.last_at) < zonedToUtc(local.y, local.m, local.d, +o0.tm.slice(0, 2), +o0.tm.slice(3), tz).getTime());
-      if (quiet && !firstForThis) continue;
-      first = !o0.tm || firstForThis;
+      const firstForThis = o.tm && (!nag || Date.parse(nag.last_at) < zonedToUtc(local.y, local.m, local.d, +o.tm.slice(0, 2), +o.tm.slice(3), tz).getTime());
+      if (!firstForThis && (quiet || (nag && (now - Date.parse(nag.last_at)) / 60000 < 58))) continue;
+      first = !o.tm || firstForThis;
     }
-    const o = open[0];
     const when = o.late ? `was due ${o.key.slice(5, 10).replace('-', '/')}` : o.tm ? `scheduled ${fmtTime(zonedToUtc(local.y, local.m, local.d, +o.tm.slice(0, 2), +o.tm.slice(3), tz).toISOString(), tz)}` : 'today';
     const dose = t.details && t.details.dose ? ` (${t.details.dose})` : '';
     const first1 = (t.details && t.details.first) || t.title;
@@ -1563,7 +1615,6 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
 async function sendRewardsReminders(env, tz, local, quiet, now, uid) {
   const rw = await loadRewards(env);
   const mine = rw.cards.filter((c) => c.owner === uid);
-  if (!mine.length) return [];
   const ctx = { ...rw, today: local.date };
   const sent = [];
   const s = await getSettings(env, uid);
@@ -1587,21 +1638,28 @@ async function sendRewardsReminders(env, tz, local, quiet, now, uid) {
     if (ok) await env.DB.prepare('INSERT INTO home_nags (key, last_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').bind(key, now.toISOString()).run();
   }
   const nine = zonedToUtc(local.y, local.m, local.d, 9, 0, tz).toISOString();
-  const stmts = [];
+  const refs = (await env.DB.prepare("SELECT id, legacy_ref, archived, json_extract(CASE WHEN json_valid(details) THEN details END, '$.gone') AS gone FROM tasks WHERE user_id = ? AND kind = 'task' AND (legacy_ref LIKE 'x:rwfee:%' OR legacy_ref LIKE 'x:rwcert:%')").bind(uid).all()).results;
+  const have = new Set(refs.map((r) => r.legacy_ref)), want = new Set();
+  const add = async (ref, task) => { want.add(ref); if (!have.has(ref)) await upsertTodo(env, ref, task, uid); };
   for (const c of mine) {
     const fee = RW.nextFee(ctx, c);
     if (fee && RW.daysLeft(ctx, fee) <= 31) {
       const when = `${RW.MONTHS[fee.getMonth()]} ${fee.getDate()}`;
-      await upsertTodo(env, `x:rwfee:${c.id}:${RW.ymd(fee)}`, { title: `Keep or cancel ${c.name}? ${RW.money(c.fee)} fee on ${when}`,
-        notes: `Value back this year: ${RW.money(RW.metrics(ctx, c, local.y).used)}. Downgrade or cancel before ${when} if it's not worth it.`, due_at: nine, nag: 'daily', source: 'rewards' }, uid, { onlyCreate: true });
+      await add(`x:rwfee:${c.id}:${RW.ymd(fee)}`, { title: `Keep or cancel ${c.name}? ${RW.money(c.fee)} fee on ${when}`,
+        notes: `Value back this year: ${RW.money(RW.metrics(ctx, c, local.y).used)}. Downgrade or cancel before ${when} if it's not worth it.`, due_at: nine, nag: 'daily', source: 'rewards' });
     }
     for (const { b, x, days } of RW.certList(ctx, [c])) {
       if (!x.expires || x.virtual || days > 30 || days < 0) continue;
-      await upsertTodo(env, `x:rwcert:${c.id}:${x.id}`, { title: `Use your ${b.name} (${c.name})`, notes: `Expires ${x.expires}. Mark it used in Rewards once it's booked.`,
-        area: 'travel', due_at: nine, nag: 'daily', source: 'rewards' }, uid, { onlyCreate: true });
+      await add(`x:rwcert:${c.id}:${x.id}`, { title: `Use your ${b.name} (${c.name})`, notes: `Expires ${x.expires}. Mark it used in Rewards once it's booked.`,
+        area: 'travel', due_at: nine, nag: 'daily', source: 'rewards' });
     }
   }
-  if (stmts.length) await env.DB.batch(stmts);
+  // The certificate was used, the fee date passed or moved, the card is gone: stop asking.
+  // ("gone" marks ones put away here, so they come back if the reason does; ones you deleted don't.)
+  for (const r of refs) {
+    if (!r.archived && !want.has(r.legacy_ref)) await env.DB.prepare("UPDATE tasks SET archived = 1, details = json_set(details, '$.gone', 1) WHERE id = ? AND id NOT IN (SELECT task_id FROM task_log)").bind(r.id).run();
+    else if (r.archived && r.gone && want.has(r.legacy_ref)) await env.DB.prepare("UPDATE tasks SET archived = 0, details = json_remove(details, '$.gone') WHERE id = ?").bind(r.id).run();
+  }
   return sent;
 }
 
@@ -1609,7 +1667,7 @@ async function sendRewardsReminders(env, tz, local, quiet, now, uid) {
 async function loadRewards(env) {
   const [cards, logs, pts, cfg] = await Promise.all([
     env.DB.prepare('SELECT * FROM rw_cards').all(),
-    env.DB.prepare("SELECT id, card_id, benefit_id, year, period, kind, amount, date, note FROM rw_logs WHERE year >= CAST(strftime('%Y', 'now') AS INTEGER) - 1").all(),
+    env.DB.prepare("SELECT id, card_id, benefit_id, year, period, kind, amount, date, note FROM rw_logs WHERE year >= CAST(strftime('%Y', 'now') AS INTEGER) - 4").all(),
     env.DB.prepare('SELECT * FROM rw_points').all(),
     env.DB.prepare('SELECT * FROM rw_config').all(),
   ]).catch(() => [{ results: [] }, { results: [] }, { results: [] }, { results: [] }]);
@@ -1632,8 +1690,14 @@ async function ensureBackupReminder(env, tz, local, uid, s) {
   const due = zonedToUtc(local.y, local.m, local.d, 9, 0, tz).toISOString();
   const ref = `x:backup:${uid}`;
   const prev = await todoRow(env, 'legacy_ref = ?', ref);
-  const open = prev && TK.todoOcc(prev, await todoLogs(env, prev.id), local.date);
-  if (prev && open && !open.log && !prev.archived) return; // still on the list
+  if (prev) {
+    const done = (await todoLogs(env, prev.id)).map((l) => l.at).sort().pop();
+    if (!done && !prev.archived) return; // still on the list
+    // Checked off or deleted without a backup: ask again in a month, not 15 minutes later
+    if (prev.archived && !s.backup_deleted_at) { await setSetting(env, 'backup_deleted_at', nowIso(), uid); return; }
+    if (Date.now() - Date.parse(prev.archived ? s.backup_deleted_at : done) < 30 * 86400000) return;
+    if (s.backup_deleted_at) await setSetting(env, 'backup_deleted_at', '', uid);
+  }
   await upsertTodo(env, ref, { title: 'Download a Life backup', notes: 'Settings › Backup › Download a backup. Save it to Files or iCloud Drive.', due_at: due, nag: 'once', source: 'backup' }, uid, { reopen: true });
 }
 
@@ -1709,7 +1773,7 @@ async function refreshShow(env, row) {
 }
 const showWho = (t) => (t.remind_to == null ? 0 : t.remind_to);
 // Every 6 hours per show. Tells you when a show you're waiting on gets a date, or ends.
-async function refreshShows(env, users) {
+async function refreshShows(env) {
   const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0").all();
   const out = [];
   for (const row of results) {
@@ -1724,8 +1788,8 @@ async function refreshShows(env, users) {
     let msg = null;
     if (!before.next && after.next && after.next.date) msg = `${after.next.number === 1 ? `Season ${after.next.season} premieres` : 'New episodes start'} ${fmtShowDate(after.next.date)}${svc ? ` · ${svc}` : ''}`;
     else if (before.status !== 'Ended' && after.status === 'Ended') msg = 'This show has ended.';
-    if (!msg) continue;
-    for (const u of users) if (showWho(row) === 0 || showWho(row) === u.id) await push(env, { to: u.id, tag: `show-${row.id}`, title: row.title, message: msg, priority: 3, click: `${env.PUBLIC_URL}/#all` });
+    // Saved, not sent: each person's own reminder run delivers it (quiet hours, retries)
+    if (msg) await env.DB.prepare('UPDATE tasks SET details = ? WHERE id = ?').bind(JSON.stringify({ ...after, news: { msg, at: nowIso() } }), row.id).run();
   }
   return out;
 }
@@ -1738,6 +1802,14 @@ async function sendShowReminders(env, local, quiet, now, uid) {
   for (const row of results) {
     const d = readJson(row.details) || {};
     if (d.remind === 'off' || d.watchlist || (showWho(row) !== 0 && showWho(row) !== uid)) continue;
+    if (d.news && now - Date.parse(d.news.at) < 3 * 86400000) { // it got a date, or it ended
+      const key = `shownews:${row.id}:${d.news.at}:${uid}`;
+      if (!(await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first())
+        && await push(env, { to: uid, tag: `show-${row.id}`, title: row.title, message: d.news.msg, priority: 3, click: `${env.PUBLIC_URL}/#all` })) {
+        await env.DB.prepare('INSERT OR IGNORE INTO home_nags (key, last_at) VALUES (?, ?)').bind(key, now.toISOString()).run();
+        sent.push(key);
+      }
+    }
     // prev too: the refresh may already have moved past an episode that aired during quiet hours
     for (const e of [d.prev, d.next]) {
       if (!e || !e.date || (d.remind === 'premiere' && e.number !== 1)) continue;
@@ -1770,7 +1842,7 @@ async function ensurePeopleReminders(env, tz, local, uid = 1) {
     const year = local.y + (Number(p.birthday.slice(-5, -3)) < local.m ? 1 : 0);
     const ideas = (await env.DB.prepare("SELECT idea FROM gifts WHERE person_id = ? AND status = 'idea' ORDER BY created_at DESC LIMIT 5").bind(p.id).all()).results.map((g) => g.idea);
     await upsertTodo(env, `x:gift:${p.id}:${year}`, { title: `Pick a gift for ${p.name.split(' ')[0]}`, area: 'people', person_id: p.id, source: 'gift', nag: 'daily', due_at: due,
-      notes: ideas.length ? `Ideas: ${ideas.join(' · ')}` : 'No gift ideas saved yet. Add some on their page.' }, uid, { onlyCreate: true });
+      notes: ideas.length ? `Ideas: ${ideas.join(' · ')}` : 'No gift ideas saved yet. Add some on their page.' }, uid);
   }
   // (Important dates are tasks now.)
   if (stmts.length) await env.DB.batch(stmts);
@@ -1784,13 +1856,16 @@ async function sendWrapUp(env, tz, local, uid = 1) {
   const [done, left, habits, habitDone] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.kind = 'task' AND l.by_user = ? AND l.status = 'done' AND l.at >= ?").bind(uid, dayStart).first(),
     openTodos(env, uid, local, tz, 'visible').then((list) => ({ n: list.filter((x) => x.t.user_id === uid && !(x.t.details && x.t.details.note) && x.due <= new Date(dayEnd)).length })),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE user_id = ? AND kind = 'habit' AND archived = 0").bind(uid).first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.user_id = ? AND t.kind = 'habit' AND l.occ = ? AND l.status IN ('done','partial')").bind(uid, local.date).first(),
+    env.DB.prepare("SELECT * FROM tasks WHERE user_id = ? AND kind = 'habit' AND archived = 0").bind(uid).all(),
+    env.DB.prepare("SELECT l.task_id, l.occ FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.user_id = ? AND t.kind = 'habit' AND l.occ LIKE ? AND l.status IN ('done','partial')").bind(uid, `${local.date}%`).all(),
   ]);
+  // Only the ones due today, each time of day counted separately
+  const dueKeys = habits.results.map(taskOut).flatMap((t) => TK.occurrencesOn(t, local.date).map((tm) => `${t.id}|${TK.occKey(local.date, tm)}`));
+  const doneKeys = new Set(habitDone.results.map((l) => `${l.task_id}|${l.occ}`));
   const lines = [`${done.n} done today`];
   if (left.n) lines.push(`${left.n} still open: tap to move ${left.n === 1 ? 'it' : 'them'} to tomorrow`);
   else lines.push('Nothing left over. Nice.');
-  if (habits.n) lines.push(`Routines: ${habitDone.n} of ${habits.n}`);
+  if (dueKeys.length) lines.push(`Routines: ${dueKeys.filter((k) => doneKeys.has(k)).length} of ${dueKeys.length}`);
   return push(env, { to: uid, title: 'Evening wrap-up', message: lines.join('\n'), priority: 2 });
 }
 
@@ -1850,7 +1925,7 @@ async function sendBriefing(env, tz, local, uid = 1) {
   }
   const overdue = people.results
     .filter((p) => p.checkin_days)
-    .map((p) => ({ p, days: p.last_contact_at ? Math.floor((Date.now() - Date.parse(p.last_contact_at)) / 86400000) : null }))
+    .map((p) => ({ p, days: p.last_contact_at ? Math.round((Date.parse(local.date) - Date.parse(localParts(new Date(p.last_contact_at), tz).date)) / 86400000) : null }))
     .filter((x) => x.days === null || x.days >= x.p.checkin_days)
     .sort((a, b) => (b.days ?? 9999) - (a.days ?? 9999));
   if (overdue.length) lines.push(`Reach out: ${overdue.slice(0, 2).map((x) => x.p.name).join(', ')}${overdue.length > 2 ? ` +${overdue.length - 2}` : ''}`);

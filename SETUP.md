@@ -27,38 +27,23 @@ The local database holds test data only.
 2. Go to **Settings › Notifications › Turn on notifications** and allow them when iOS asks.
 3. Do this on each phone. Tapping a notification opens Life.
 
-## 3. Put it online (Cloudflare, free)
+## 3. Getting changes online
 
-1. Create a free account at https://dash.cloudflare.com/sign-up.
-2. Sign in from Terminal (this opens your browser):
-   ```bash
-   npx wrangler login
-   ```
-3. Create the database, then paste the `database_id` it prints into `wrangler.toml`:
-   ```bash
-   npx wrangler d1 create life-dashboard
-   ```
-4. Create the tables:
-   ```bash
-   npm run db:remote
-   ```
-5. Set your secrets: a strong password for APP_TOKEN, and the private half of the Web Push
-   key pair (its public half is VAPID_PUBLIC in `wrangler.toml`):
-   ```bash
-   npx wrangler secret put APP_TOKEN
-   ```
-   ```bash
-   npx wrangler secret put VAPID_PRIVATE_JWK
-   ```
-6. Deploy:
-   ```bash
-   npm run deploy
-   ```
-   It prints your URL, like `https://life-dashboard.<your-name>.workers.dev`.
-7. Put that URL into `PUBLIC_URL` in `wrangler.toml`, then run `npm run deploy` again.
-   Tapping a notification opens this URL.
-8. On your iPhone, open the URL in Safari. Tap **Share › Add to Home Screen**, then sign
-   in with your APP_TOKEN.
+The app is already online. **Pushing to GitHub is all it takes**: Cloudflare picks up the push and
+puts it live within a few minutes. Before pushing, run the check (about 15 seconds):
+
+```bash
+npm run check
+```
+
+- Don't run `wrangler deploy` by hand: it puts whatever is on this Mac online, finished or not.
+- Changes to the database (files in `migrations/`) don't ship with a push. Each is run once, by hand,
+  before the push that needs it.
+- Signing in uses an email code from Cloudflare, not a password. (`APP_TOKEN` is only for the copy on this Mac.)
+- On a new phone: open the app's address in Safari, sign in with the email code, then
+  **Share › Add to Home Screen**.
+
+Starting again from nothing (new Cloudflare account, new database) is described under "Database" in `CLAUDE.md`.
 
 ## 4. Load your contacts (one time)
 
@@ -84,7 +69,7 @@ In the **Shortcuts** app, create a new shortcut named "Sync Life Calendar":
 4. **Get Contents of URL**:
    - URL: `https://<your-url>/api/events/sync`
    - Method: **POST**
-   - Headers: `Authorization` = `Bearer <your APP_TOKEN>`, and `Content-Type` = `text/plain`
+   - Headers: `CF-Access-Client-Id` and `CF-Access-Client-Secret` (the same key as in section 7), and `Content-Type` = `text/plain`
    - Request Body: **File**, set to *Combined Text*
 
 Then go to **Automation › New › Time of Day**, pick 6:30 AM daily, set it to
@@ -108,8 +93,8 @@ POST /api/sync/items
 {"source": "wayfare", "items": [{"external_id": "...", "title": "Book Costa Rica hotel", "due_at": "2026-12-01T15:00:00Z"}]}
 ```
 
-Synced items nag hourly once they're past due, with **Booked** and **Tomorrow** buttons.
-Running the sync again updates items instead of duplicating them. Send `"done": true` to close one.
+Synced items nag hourly once they're past due. Running the sync again only changes what changed in
+Wayfare; anything you edited, checked off or deleted in Life stays that way. Send `"done": true` to close one.
 
 ---
 
@@ -117,29 +102,29 @@ Running the sync again updates items instead of duplicating them. Send `"done": 
 
 | Setting | What happens once it's due |
 |---|---|
-| No reminder | Shows in the app only |
-| Remind once | One notification |
-| Hourly till done | A notification every hour until you tap **Done** (dismissing doesn't stop it) |
-| Every 15 min till done | Same, every 15 minutes |
+| Nag until done: off | One notification |
+| Hourly | A notification every hour until you tap **Done** (dismissing doesn't stop it) |
+| Daily | One a day, at the time you pick |
+| Weekly | One a week, on the day and time you pick |
 
-- **Quiet hours** (default 10pm to 7am) pause all nags. Change them in Settings.
+- **Quiet hours** (default 10pm to 7am) pause all nags, except the first alert for a dose or routine you set at that time. Change them in Settings.
 - The **morning briefing** (default 7am) lists today's events, birthdays within a week,
   who's overdue for a check-in, and anything still nagging.
-- **Repeats every N days** (e.g. HVAC filter every 90): tapping Done moves the due date
-  forward instead of closing the item.
+- **Repeating tasks**: tapping Done finishes that time only; the next one shows up when it's due.
 
-## Quick capture keywords
+## Quick add
 
-Type naturally in the box at the top. The app picks up:
+Tap **+** and type in the box at the top. It picks up:
 
-- **Dates:** today, tomorrow, a weekday ("tues"), "in 3 days", "12/5", "at 3pm"
-- **Nagging:** "keep bugging me", "nag me", "hourly", "every 15"
-- **Areas:** HOA words (board, pool, dues…), travel (flight, hotel, book…), home (filter,
-  gutters, repair…), work (client, office…), people (birthday, call, gift…)
+- **Dates:** today, tomorrow, "fri", "in 3 days", "Dec 28", "12/28", "next month"
+- **Times:** "at 3pm", "at 5" (1 to 7 means afternoon), "at noon", "in 2 hours"
+- **Repeats:** "every friday", "every mon and wed", "every other week", "every 3 months", "daily"
+- **Nagging:** "keep bugging me", "nag me", "hourly", "remind me daily"
+- **Areas:** HOA words (board, pool, dues…), travel (flight, hotel, book…), work (client, office…)
 - **People:** any name from your contacts
 - **Notes:** start with `note:` or `idea:`
 
-You can change anything afterward by tapping the item.
+What it understood shows under the box before you add it, and you can change anything afterward by tapping the item.
 
 ---
 
@@ -160,10 +145,8 @@ New shortcut, named **Add to Life**:
 In the shortcut's details (ⓘ), turn on **Show on Apple Watch**. Say
 "Hey Siri, Add to Life", then speak naturally: "call mom tomorrow at 6pm, keep bugging me".
 
-## 8. Leave-by alerts (calendar locations)
+## 8. Event locations
 
 In **Sync Life Calendar**, change the Text line inside the repeat to:
 `[Start Date]|[End Date]|[Is All Day]|[Title]|[Location]`
-Events with a location get a "Leave by…" notification using your usual travel
-time (Settings › Leave-by alerts). Optional: add `|[minutes]` at the end with a real
-travel time from the **Get Travel Time** action.
+The location then shows on the event.

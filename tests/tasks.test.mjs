@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { occurrencesOn, occKey, isDueOn, streak, todoOcc } from '../public/tasks.js';
+import { slotsOn } from '../public/meds.js';
+import { openCredits } from '../public/rewards.js';
 
 const timedHabit = { id: 1, kind: 'habit', date: '2026-11-01', time: '20:00', repeat: 'daily' };
 const untimedHabit = { id: 2, kind: 'habit', date: '2026-11-01', time: null, repeat: 'daily' };
@@ -54,4 +56,27 @@ test('repeating task: the open occurrence is the latest one after the last log',
   const o = todoOcc(t, [done(5, '2026-11-24')], '2026-11-26');
   assert.equal(o.key, '2026-11-26');
   assert.equal(o.late, false);
+});
+
+test('a repeating task finished early stays finished, and one years apart still has a next time', () => {
+  const weekly = { id: 6, kind: 'task', date: '2026-11-30', time: null, repeat: 'weekly' }; // Mondays
+  assert.equal(todoOcc(weekly, [done(6, '2026-12-28')], '2026-12-22').key, '2027-01-04');
+  const rare = { id: 7, kind: 'task', date: '2026-12-22', time: null, repeat: 'custom', custom: { freq: 'monthly', interval_n: 24, month_days: '22' } };
+  assert.equal(todoOcc(rare, [done(7, '2026-12-22')], '2026-12-22').key, '2028-12-22');
+});
+
+test('adding a time after finishing today does not bring today back', () => {
+  const t = { id: 8, kind: 'task', date: '2026-12-22', time: '20:00', repeat: 'weekly' };
+  assert.equal(todoOcc(t, [done(8, '2026-12-22')], '2026-12-22').key, '2026-12-29 20:00');
+});
+
+test('a one-time medication is due on its day only', () => {
+  const med = { once: 1, start_date: '2026-12-22', times: '08:00' };
+  assert.deepEqual(['2026-12-21', '2026-12-22', '2026-12-23'].map((d) => slotsOn(med, d).length), [0, 1, 0]);
+});
+
+test('a 4-year credit comes back 4 years after it was used, not in January', () => {
+  const card = { id: 'c', owner: 1, name: 'Card', benefits: [{ id: 'b', kind: 'credit', name: 'Global Entry', amount: 120, period: '4yr' }] };
+  const left = (today) => openCredits({ cards: [card], logs: [{ id: 'l', card_id: 'c', benefit_id: 'b', year: 2026, period: '2026', kind: 'use', amount: 120, date: '2026-03-10' }], points: {}, config: {}, today }).length;
+  assert.deepEqual(['2026-12-31', '2027-01-01', '2030-03-09', '2030-03-10'].map(left), [0, 0, 0, 1]);
 });

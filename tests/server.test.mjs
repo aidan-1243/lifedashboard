@@ -146,3 +146,151 @@ test('long notes full of quotes are saved whole, and a damaged row cannot stop t
   assert.equal((await app.call('GET', '/api/state')).status, 200);
   assert.ok(!(await app.cron()).body.error);
 });
+
+// ---------- reminders and check-offs (found by the December 2026 review) ----------
+const logged = (app, id) => app.db.prepare('SELECT occ FROM task_log WHERE task_id = ? ORDER BY occ').all(id).map((r) => r.occ);
+const archived = (app, ref) => app.db.prepare('SELECT archived FROM tasks WHERE legacy_ref = ?').get(ref)?.archived;
+// Run the 15-minute job from one time to another; returns the reminder keys it sent
+async function run(app, from, to) {
+  const sent = [];
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 15 * 60000) { mock.timers.setTime(t); sent.push(...((await app.cron()).body.sent || [])); }
+  return sent;
+}
+
+test('a double tap on Done finishes one occurrence, and Undo removes exactly the one it was for', async () => {
+  const app = makeApp();
+  const id = await newTask(app, { title: 'Dishes', date: '2026-12-20', repeat: 'daily' });
+  const tap = (occ) => app.call('POST', `/api/items/${id}/done`, { occ });
+  assert.equal((await tap('2026-12-22')).body.occ, '2026-12-22');
+  assert.equal((await tap('2026-12-22')).body.already, true);
+  assert.deepEqual(logged(app, id), ['2026-12-22']);
+  at('2026-12-23T16:00:00Z');
+  await tap('2026-12-23');
+  await app.call('PATCH', `/api/items/${id}`, { status: 'open', occ: '2026-12-22' });
+  assert.deepEqual(logged(app, id), ['2026-12-23']);
+});
+
+test('"Remind me later" alerts again at the time you picked, once', async () => {
+  const app = await appWithPhone();
+  const id = await newTask(app, { title: 'Call plumber', date: '2026-12-22', time: '10:00' });
+  const mine = (list) => list.filter((k) => k.startsWith(`todo:${id}:`)).length;
+  assert.equal(mine((await app.cron()).body.sent), 1);
+  await app.call('POST', `/api/items/${id}/snooze`, { minutes: 60 });
+  assert.equal(mine(await run(app, '2026-12-22T16:15:00Z', '2026-12-22T16:45:00Z')), 0);
+  assert.equal(mine(await run(app, '2026-12-22T17:00:00Z', '2026-12-22T20:00:00Z')), 1);
+});
+
+test('a quick-added task that gets a date later reminds you', async () => {
+  const app = await appWithPhone();
+  const id = (await app.call('POST', '/api/items', { title: 'Call plumber', nag: 'none' })).body.id;
+  await app.call('PATCH', `/api/tasks/${id}`, { details: app.task(id).details, date: '2026-12-22', time: '09:30' });
+  assert.ok((await app.cron()).body.sent.some((k) => k.startsWith(`todo:${id}:`)));
+});
+
+test('a reminder for the other person makes the task visible to them', async () => {
+  const app = makeApp();
+  app.db.exec("INSERT OR IGNORE INTO users (id, name) VALUES (2, 'Sam')");
+  const id = await newTask(app, { title: 'Walk dog', remind_to: 2, shared: 0 });
+  assert.ok((await app.call('GET', '/api/state', undefined, 2)).body.tasks.some((t) => t.id === id));
+});
+
+test('an evening dose is announced in quiet hours even if the morning one was never logged', async () => {
+  const app = await appWithPhone();
+  const id = await newTask(app, { kind: 'med', title: 'Pill', date: '2026-12-22', repeat: 'custom', custom: { freq: 'daily', times: '08:00,22:30' }, nag: 1, nag_mode: 'hourly' });
+  await run(app, '2026-12-22T16:00:00Z', '2026-12-23T04:15:00Z'); // up to 10:15pm
+  assert.ok((await run(app, '2026-12-23T04:30:00Z', '2026-12-23T04:30:00Z')).includes(`task:${id}:1:hourly`));
+});
+
+test('the backup reminder stays away for a month once checked off or deleted', async () => {
+  for (const how of ['done', 'delete']) {
+    at('2026-12-22T16:00:00Z');
+    const app = makeApp(); await app.cron();
+    const id = app.db.prepare("SELECT id FROM tasks WHERE legacy_ref = 'x:backup:1'").get().id;
+    await (how === 'done' ? app.call('POST', `/api/items/${id}/done`, {}) : app.call('DELETE', `/api/tasks/${id}`));
+    const open = () => !app.task(id).archived && !logged(app, id).length;
+    for (const [day, want] of [['2026-12-22T16:15:00Z', false], ['2027-01-15T16:00:00Z', false], ['2027-01-25T16:00:00Z', true]]) { at(day); await app.cron(); assert.equal(open(), want, `${how} ${day}`); }
+  }
+});
+
+test('rewards tasks go away when their reason does, and come back only if it does', async () => {
+  const app = makeApp();
+  const cert = (used) => [{ id: 'k1', benId: 'n', expires: '2027-01-10', used }];
+  app.db.prepare("INSERT INTO rw_cards (id, owner, data, updated_at) VALUES ('c1', 1, ?, 'x')").run(JSON.stringify({ name: 'Gold', fee: 250, renews: '2027-01-15', benefits: [{ id: 'n', kind: 'cert', name: 'Free night', period: 'annual' }], certs: cert(false) }));
+  const now = async () => { await app.cron(); return [archived(app, 'x:rwcert:c1:k1'), archived(app, 'x:rwfee:c1:2027-01-15')]; };
+  assert.deepEqual(await now(), [0, 0]);
+  await app.call('PATCH', '/api/rewards/cards/c1', { certs: cert(true), renews: '2027-06-15' });
+  assert.deepEqual(await now(), [1, 1]);
+  await app.call('PATCH', '/api/rewards/cards/c1', { certs: cert(false) });
+  assert.deepEqual(await now(), [0, 1]);
+  await app.call('DELETE', '/api/rewards/cards/c1');
+  assert.deepEqual(await now(), [1, 1]);
+});
+
+test('a Wayfare sync changes only what changed there', async () => {
+  const app = makeApp();
+  const sync = (x) => app.call('POST', '/api/sync/items', { source: 'wayfare', items: [{ external_id: 't:1', title: 'Book hotel', due_at: '2026-12-22T15:00:00.000Z', ...x }] });
+  await sync();
+  const id = app.db.prepare("SELECT id FROM tasks WHERE legacy_ref = 'x:wayfare:t:1'").get().id;
+  await app.call('PATCH', `/api/items/${id}`, { title: 'Book hotel in Kyoto' });
+  await app.call('POST', `/api/items/${id}/done`, {});
+  await sync();
+  assert.deepEqual([app.task(id).title, logged(app, id)], ['Book hotel in Kyoto', ['2026-12-22']]);
+  await sync({ due_at: '2026-12-28T15:00:00.000Z' });
+  assert.deepEqual([app.task(id).title, app.task(id).date], ['Book hotel in Kyoto', '2026-12-28']);
+  await app.call('DELETE', `/api/tasks/${id}`);
+  await sync({ title: 'Book a hotel' });
+  assert.equal(app.task(id).archived, 1);
+});
+
+test('TV news waits for quiet hours to end and is retried', async () => {
+  const app = await appWithPhone();
+  const id = app.db.prepare("INSERT INTO tasks (user_id, shared, kind, title, details, remind_to, created_at) VALUES (1, 1, 'show', 'Severance', ?, 0, '2026-01-01') RETURNING id").get(JSON.stringify({ tvmaze: 1, remind: 'episode', status: 'Running', checked_at: '2026-12-01T00:00:00Z' })).id;
+  shows = () => ({ ok: true, json: async () => ({ status: 'Running', _embedded: { nextepisode: { airdate: '2027-02-01', season: 3, number: 1 } } }) });
+  const news = (list) => list.filter((k) => k.startsWith(`shownews:${id}:`)).length;
+  assert.equal(news(await run(app, '2026-12-23T05:00:00Z', '2026-12-23T12:45:00Z')), 0); // 11pm to 6:45am
+  pushOk = false; assert.equal(news(await run(app, '2026-12-23T13:00:00Z', '2026-12-23T13:00:00Z')), 0);
+  pushOk = true; assert.equal(news(await run(app, '2026-12-23T13:15:00Z', '2026-12-23T15:00:00Z')), 1);
+});
+
+test('Siri gets the hour right across a clock change', async () => {
+  const app = makeApp();
+  at('2027-03-10T16:00:00Z');
+  await app.call('POST', '/api/items', { title: 'x' });
+  const r = await app.raw('POST', '/api/capture', 'Dentist monday at 2pm');
+  assert.match(r, /Monday 2:00 PM/);
+  assert.deepEqual({ ...app.db.prepare("SELECT date, time FROM tasks WHERE title = 'Dentist'").get() }, { date: '2027-03-15', time: '14:00' });
+});
+
+test('an old finished task stays finished, and editing a document leaves its finished renewal alone', async () => {
+  const app = makeApp();
+  const id = await newTask(app, { title: 'Old', date: '2024-01-05' });
+  app.db.prepare("INSERT INTO task_log (task_id, occ, status, at) VALUES (?, '2024-01-05', 'done', '2024-01-05T16:00:00Z')").run(id);
+  assert.ok((await app.call('GET', '/api/state')).body.task_log.some((l) => l.task_id === id));
+  const doc = { name: 'Passport', expires_on: '2027-06-30', remind_months: 9 };
+  const d = (await app.call('POST', '/api/documents', doc)).body;
+  const renewal = app.db.prepare('SELECT id FROM tasks WHERE legacy_ref = ?').get(`x:doc:${d.id}`).id;
+  await app.call('POST', `/api/items/${renewal}/done`, {});
+  await app.call('PATCH', `/api/documents/${d.id}`, { ...doc, notes: 'in the safe' });
+  assert.equal(logged(app, renewal).length, 1);
+  await app.call('PATCH', `/api/documents/${d.id}`, { ...doc, expires_on: '2037-06-30' });
+  assert.equal(logged(app, renewal).length, 0);
+});
+
+test('unreadable or blank input is refused, not saved', async () => {
+  const app = makeApp();
+  const id = await newTask(app, { title: 'Keep me' });
+  await app.call('PATCH', `/api/tasks/${id}`, { title: '  ' });
+  assert.equal(app.task(id).title, 'Keep me');
+  for (const bad of [null, 5]) assert.equal((await app.call('PATCH', '/api/settings', bad)).status, 400);
+  await app.call('POST', '/api/people', { name: 'Q', checkin_days: 'abc' });
+  assert.equal(app.db.prepare("SELECT checkin_days FROM people WHERE name = 'Q'").get().checkin_days, null);
+});
+
+test('deleting a person takes their gift ideas and dates with them', async () => {
+  const app = makeApp();
+  const p = (await app.call('POST', '/api/people', { name: 'Jo' })).body.id;
+  await app.call('POST', '/api/gifts', { person_id: p, idea: 'Scarf' });
+  await app.call('POST', '/api/person-dates', { person_id: p, label: 'Anniversary', date: '2020-05-01' });
+  await app.call('DELETE', `/api/people/${p}`);
+  assert.equal(app.db.prepare('SELECT (SELECT COUNT(*) FROM gifts) + (SELECT COUNT(*) FROM person_dates) AS n').get().n, 0);
+});

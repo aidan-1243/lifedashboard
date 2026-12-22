@@ -1,5 +1,7 @@
 # One task model (agreed 2026-11-23)
 
+> History, not a description of the app today: it explains why everything is a task. For how it works now, read `CLAUDE.md`.
+
 Everything in Life is a task: habits, medications, Home maintenance, dinners, trip bookings and
 activities, credit card credits, people dates (birthdays, anniversaries, catch-ups), and calendar
 events (read-only, synced from Apple). Tabs stay as views over the same tasks.

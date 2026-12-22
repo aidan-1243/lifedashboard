@@ -53,9 +53,12 @@ export function occurrencesOn(t, date) {
 export const occKey = (date, time) => (time ? `${date} ${time}` : date);
 export const isDueOn = (t, date) => occurrencesOn(t, date).length > 0;
 
-// Next occurrence date on or after `from` (searches ~13 months)
+// Next occurrence date on or after `from`
+const FAR = 366 * 12; // how many days to search: "every 24 months" can be years away
 export function nextDate(t, from) {
-  for (let i = 0; i < 400; i++) { const d = addDays(from, i); if (isDueOn(t, d)) return d; }
+  if (!t.date) return null;
+  if (t.date > from) from = t.date;
+  for (let i = 0; i < FAR; i++) { const d = addDays(from, i); if (isDueOn(t, d)) return d; }
   return null;
 }
 
@@ -141,27 +144,33 @@ function scheduledOcc(t, logs, today) {
     const key = occKey(t.date, t.time || ''); const log = byOcc.get(key) || null;
     return { date: t.date, time: t.time || '', key, log, late: !log && t.date < today, future: t.date > today };
   }
+  if (!t.date) return null;
   const last = mine.length ? mine[mine.length - 1].occ : '';
-  // Walk back from today to the last logged occurrence (or the start, at most ~13 months)
-  for (let i = 0; i < 400; i++) {
+  // The times on a day that come after the last one you logged. (Once-a-day: anything logged that
+  // day counts, so adding or changing the time afterwards doesn't bring it back.)
+  const openOn = (d) => { const list = occurrencesOn(t, d); return list.length === 1 && d === last.slice(0, 10) ? [] : list.filter((tm) => occKey(d, tm) > last); };
+  // Walk back from today to the last logged occurrence (or the start)
+  for (let i = 0; i < FAR; i++) {
     const d = addDays(today, -i);
-    if ((t.date && d < t.date) || (last && d < last.slice(0, 10))) break;
-    const list = occurrencesOn(t, d);
-    for (let k = list.length - 1; k >= 0; k--) {
-      const key = occKey(d, list[k]);
-      if (key > last) {
-        // Today's later times aren't due yet: prefer the earliest open one today
-        // (past one you've moved to another day)
-        const mv = (t.details && t.details.moved) || {};
-        if (d === today) { const open = list.filter((tm) => occKey(d, tm) > last); const first = open.find((tm) => !(mv.occ === occKey(d, tm) && mv.date > today)) ?? open[0]; return { date: d, time: first, key: occKey(d, first), log: null, late: false, future: false }; }
-        return { date: d, time: list[k], key, log: null, late: true, future: false };
-      }
+    if (d < t.date || (last && d < last.slice(0, 10))) break;
+    const open = openOn(d);
+    if (!open.length) continue;
+    if (d === today) {
+      // Today's later times aren't due yet: prefer the earliest open one today
+      // (past one you've moved to another day)
+      const mv = (t.details && t.details.moved) || {};
+      const first = open.find((tm) => !(mv.occ === occKey(d, tm) && mv.date > today)) ?? open[0];
+      return { date: d, time: first, key: occKey(d, first), log: null, late: false, future: false };
     }
+    const time = open[open.length - 1];
+    return { date: d, time, key: occKey(d, time), log: null, late: true, future: false };
   }
-  // Nothing open up to today: the next one after today
-  for (let i = 1; i < 400; i++) {
-    const d = addDays(today, i); const list = occurrencesOn(t, d);
-    if (list.length) return { date: d, time: list[0], key: occKey(d, list[0]), log: null, late: false, future: true };
+  // Nothing open up to today: the next one after today that isn't already done (you may have finished it early)
+  let from = addDays(today, 1);
+  for (const d of [t.date, last.slice(0, 10)]) if (d > from) from = d;
+  for (let i = 0; i < FAR; i++) {
+    const d = addDays(from, i), open = openOn(d);
+    if (open.length) return { date: d, time: open[0], key: occKey(d, open[0]), log: null, late: false, future: true };
   }
   return null;
 }

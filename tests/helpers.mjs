@@ -37,12 +37,13 @@ function d1(db) {
 export function makeApp(extraEnv = {}) {
   const db = makeDb();
   const env = { DB: d1(db), LOCAL_DEV: '1', ACCESS_AUD: '', TZ: 'America/Chicago', PUBLIC_URL: 'http://localhost', ...extraEnv };
-  const call = async (method, path, body) => {
+  const send = (method, path, body, uid = 1) => {
     const text = typeof body === 'string';
-    const r = await worker.fetch(new Request(`http://localhost${path}`, { method, headers: { 'content-type': text ? 'text/plain' : 'application/json' },
+    return worker.fetch(new Request(`http://localhost${path}`, { method, headers: { 'content-type': text ? 'text/plain' : 'application/json', 'x-dev-user': String(uid) },
       body: body === undefined ? undefined : text ? body : JSON.stringify(body) }), env, { waitUntil() {} });
-    return { status: r.status, body: await r.json() };
   };
+  const call = async (...a) => { const r = await send(...a); return { status: r.status, body: await r.json() }; };
+  const raw = async (...a) => (await send(...a)).text();
   const task = (id) => { const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id); return { ...t, details: JSON.parse(t.details || '{}') }; };
-  return { db, env, call, task, cron: () => call('POST', '/api/run-cron', {}) };
+  return { db, env, call, raw, task, cron: () => call('POST', '/api/run-cron', {}) };
 }

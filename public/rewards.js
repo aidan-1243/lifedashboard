@@ -81,6 +81,16 @@ export function benUse(ctx, c, b, y) {
     if (ytd > 0.004) p.used += Math.min(Math.max(0, cap - p.used), ytd);
     return { ...base, per: [p], cur: y === curYear ? p : null, cap };
   }
+  if (b.period === '4yr') { // comes back 4 years after you used it, not each January
+    const ref = y === curYear ? today : new Date(y, 11, 31), cap = +b.amount || 0;
+    const from = new Date(ref.getFullYear() - 4, ref.getMonth(), ref.getDate());
+    const inWin = ctx.logs.filter((l) => l.card_id === c.id && l.benefit_id === b.id && (l.kind !== 'ytd' && l.date ? parseDate(l.date) > from && parseDate(l.date) <= ref : l.year > y - 4 && l.year <= y));
+    const first = inWin.filter((l) => l.kind !== 'ytd' && l.date).map((l) => l.date).sort()[0];
+    const st = first && parseDate(first);
+    const info = st ? { key: `4Y${first}`, start: st, end: new Date(st.getFullYear() + 4, st.getMonth(), st.getDate() - 1), label: `Back ${MONTHS[st.getMonth()]} ${st.getFullYear() + 4}` } : periodInfo('4yr', ref);
+    const p = { info, cap, used: sum(inWin.map((l) => l.amount)) };
+    return { ...base, mine: inWin, per: [p], cur: y === curYear ? p : null, cap: st && st.getFullYear() < y ? 0 : cap };
+  }
   const per = periodDates(b.period, y).map((d) => { const info = periodInfo(b.period, d); return { info, cap: capFor(b, info), used: sum(dated.filter((l) => l.period === info.key).map((l) => l.amount)) }; });
   let rest = ytd;
   for (const p of per.filter((x) => x.info.start <= today)) {
