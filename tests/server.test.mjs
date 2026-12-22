@@ -294,3 +294,18 @@ test('deleting a person takes their gift ideas and dates with them', async () =>
   await app.call('DELETE', `/api/people/${p}`);
   assert.equal(app.db.prepare('SELECT (SELECT COUNT(*) FROM gifts) + (SELECT COUNT(*) FROM person_dates) AS n').get().n, 0);
 });
+
+test('reminders say how late something is the same way the app does', async () => {
+  const app = await appWithPhone();
+  await newTask(app, { title: 'No time', date: '2026-12-22', nag: 1, nag_mode: 'hourly' });
+  await newTask(app, { title: 'At eight', date: '2026-12-22', time: '08:00', nag: 1, nag_mode: 'hourly' });
+  await newTask(app, { title: 'Sunday', date: '2026-12-20', nag: 1, nag_mode: 'hourly' });
+  await app.call('POST', '/api/home/tasks', { name: 'Filter', freq: 'One-time', months: '2026-12-21', remind: 'daily', remind_to: 1 });
+  const said = {}, real = JSON.stringify;
+  mock.method(JSON, 'stringify', (v, ...a) => { if (v && v.title && (v.body || v.message)) said[v.title] = v.body || v.message; return real(v, ...a); });
+  await app.cron();
+  assert.match(said['No time'], /due today/);
+  assert.match(said['At eight'], /2 hours late/);
+  assert.match(said.Sunday, /2 days late/);
+  assert.match(said.Filter, /1 day late/);
+});

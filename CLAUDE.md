@@ -85,7 +85,10 @@ Almost everything is a row in **tasks**; each done/skip is a row in **task_log**
 15. Wayfare syncs: `details.synced` is what the last sync sent. Only differences from it are applied, so edits, check-offs
     and deletes made here stay.
 16. Rewards tasks (`x:rwfee:`, `x:rwcert:`) are put away by the server when their reason ends (`details.gone`).
-17. Not used any more: leave-by alerts, ntfy, `contact_log` (backup only), `data/home-import.sql`, `scripts/items-to-tasks.py`.
+17. One list in Lists has its own address (`#all/meds`, read by `openList()`), so the phone's back gesture works. Don't keep the open list in `ui`.
+18. A pop-up that can change while open sets `sheet.redraw` after `showSheet()`, so Undo in a message refreshes it too.
+19. Lateness is worded by `lateText`/`daysLate` in the app and `whenText` on the server: keep them the same ("3 days late", never "overdue").
+20. Not used any more: leave-by alerts, ntfy, `contact_log` (backup only), `data/home-import.sql`, `scripts/items-to-tasks.py`.
     The password screen is for local development; online, Cloudflare Access is the sign-in.
 
 ## Database

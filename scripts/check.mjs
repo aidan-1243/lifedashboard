@@ -88,9 +88,10 @@ try {
   for (const tab of ['cards', 'points', 'use']) { await js(`document.querySelector('[data-act=rw-tab][data-v=${tab}]').click()`); await pause(80); await check(`Rewards › ${tab}`, 20); }
   // Pop-ups: one of every kind of thing that opens a sheet
   const sheets = [['today', 'edit'], ['today', 'task-open'], ['today', 'med-open'], ['today', 'home-open'], ['today', 'show-open'], ['today', 'event'], ['today', 'trip-group'], ['today', 'doc'], ['today', 'day'], ['today', 'person'],
-    ['people', 'person'], ['people', 'new-person'], ['rewards', 'rw-ben'], ['rewards', 'rw-add-card'], ['all', 'recent'], ['settings', 'edit-habits'], ['settings', 'trip-open'], ['settings', 'new-doc'], ['meals', 'meal-open'], ['home', 'home-room-pick'], ['home', 'home-new']];
-  for (const [v, act] of sheets) {
+    ['people', 'person'], ['people', 'new-person'], ['rewards', 'rw-ben'], ['rewards', 'rw-add-card', '[data-act=rw-tab][data-v=cards]'], ['all', 'recent'], ['settings', 'edit-habits'], ['settings', 'trip-open'], ['settings', 'new-doc'], ['meals', 'meal-open'], ['home', 'home-room-pick'], ['home', 'home-new']];
+  for (const [v, act, first] of sheets) { // first: something to tap before it shows
     await js(`location.hash = '#${v}'`); await pause(100);
+    if (first) { await js(`document.querySelector('${first}').click()`); await pause(80); }
     if (!(await js(`!!document.querySelector('#app [data-act="${act}"]')`))) { problems.push('nothing on the screen opens it'); await check(`${v} › ${act}`, 0); continue; }
     await js(`document.querySelector('#app [data-act="${act}"]').click()`); await pause(120);
     await check(`${v} › ${act}`, 10, '#sheet[open]'); await js("document.getElementById('sheet').close()"); await pause(40);

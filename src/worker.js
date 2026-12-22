@@ -1331,8 +1331,11 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
     report.sent.push(...items.map((it) => it.key));
   };
   const whenText = (item) => {
-    const overdueMin = (now - Date.parse(item.due_at)) / 60000;
-    return overdueMin < 60 ? 'due now' : overdueMin < 1440 ? `overdue ${Math.round(overdueMin / 60)}h` : `overdue ${Math.floor(overdueMin / 1440)}d`;
+    const due = localParts(new Date(item.due_at), tz), days = Math.round((Date.parse(local.date) - Date.parse(due.date)) / 86400000);
+    const mins = (now - Date.parse(item.due_at)) / 60000, hours = Math.round(mins / 60);
+    if (days > 0) return `${days} day${days === 1 ? '' : 's'} late`;
+    if (due.h === 9 && due.min === 0) return 'due today'; // no time set
+    return mins < 60 ? 'due now' : `${hours} hour${hours === 1 ? '' : 's'} late`;
   };
 
   // Bookings from the same Wayfare trip go out as one notification instead of one each.
@@ -1343,10 +1346,10 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
   for (const { trip, items } of groups.values()) {
     if (items.length < 2) continue;
     const names = items.map((it) => it.title.replace(/^Book\s+/i, ''));
-    const late = items.filter((it) => Date.parse(it.due_at) < now - 3600000).length;
+    const late = items.some((it) => / late$/.test(whenText(it)));
     const ok = await push(env, {
       to: uid, tag: `trip-${trip.external_id}`.slice(0, 32),
-      title: `${trip.name}: ${items.length} bookings ${late ? 'overdue' : 'due'}`,
+      title: `${trip.name}: ${items.length} bookings ${late ? 'late' : 'due'}`,
       message: `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` +${names.length - 4} more` : ''}`,
       priority: items.some((it) => it.nag !== 'once') ? 4 : 3,
     });
@@ -1737,7 +1740,7 @@ async function sendHomeReminders(env, tz, local, quiet, now, uid) {
       key = `home:${t.id}:${uid}:${local.date}`;
       if (await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first()) continue;
     }
-    const when = d.k < 0 ? `overdue ${-d.k} day${d.k === -1 ? '' : 's'}` : d.k === 0 ? 'due today' : d.k === 1 ? 'due tomorrow' : `due in ${d.k} days`;
+    const when = d.k < 0 ? `${-d.k} day${d.k === -1 ? '' : 's'} late` : d.k === 0 ? 'due today' : d.k === 1 ? 'due tomorrow' : `due in ${d.k} days`;
     const ok = await push(env, { to: uid, tag: `home-${t.id}`, title: t.name, message: [t.room, when].filter(Boolean).join(' · '),
       priority: t.remind === 'hourly' || d.k < 0 ? 4 : 3, click: `${env.PUBLIC_URL}/#home` });
     if (ok) {
@@ -1878,14 +1881,14 @@ async function unplannedNights(env, local) {
   return days.length - results.length;
 }
 
-// "Home: 1 overdue · 3 this week" for the morning briefing
+// "Home: 1 late · 3 this week" for the morning briefing
 async function homeSummary(env, date) {
   const home = await loadHome(env);
   const tasks = { results: home.tasks }, last = home.last;
   let over = 0, week = 0;
   for (const t of tasks.results) { const d = homeDue(t, last[t.id] || null, date); if (d.completed) continue; if (d.k < 0) over++; else if (d.k <= 6) week++; }
   if (!over && !week) return null;
-  return `Home: ${[over ? `${over} overdue` : '', week ? `${week} this week` : ''].filter(Boolean).join(' · ')}`;
+  return `Home: ${[over ? `${over} late` : '', week ? `${week} this week` : ''].filter(Boolean).join(' · ')}`;
 }
 
 async function sendBriefing(env, tz, local, uid = 1) {
