@@ -91,6 +91,11 @@ Almost everything is a row in **tasks**; each done/skip is a row in **task_log**
 20. Not used any more: leave-by alerts, ntfy, `contact_log` (backup only), `data/home-import.sql`, `scripts/items-to-tasks.py`.
     The password screen is for local development; online, Cloudflare Access is the sign-in.
 
+## Look and wording (the owner's choices)
+- Text buttons are small pills (`class="link"`), never underlined. Each kind of icon has its own soft color (`.k-<kind>`).
+- In a pop-up: "Cancel" beside Save, "Close" when there is nothing to save, "Done" only for finishing something.
+  Delete is bottom left, Edit top right. Removing something small offers Undo; bigger deletes ask first.
+
 ## Database
 - `schema.sql` alone is **not** the live database. It holds old tables that migrations later drop, and misses
   `people.circle`. Never run it on the live database: it brings the dropped tables back.

@@ -712,7 +712,7 @@ import * as TK from './tasks.js';
 
   function viewWeather() {
     if (!weather) return '';
-    if (!weather.configured) return `<a class="link" href="#settings" style="padding:0;margin-top:-10px">+ Add your weather</a>`;
+    if (!weather.configured) return `<a class="link" href="#settings">+ Add your weather</a>`;
     if (weather.error || !weather.now) return '';
     const day = weather.periods.find((x) => x.day), night = weather.periods.find((x) => !x.day);
     const rain = (day && day.rain) || weather.now.rain;
@@ -904,7 +904,7 @@ import * as TK from './tasks.js';
         <div class="tk-all" hidden>${taskLog(t).sort((a, z) => z.occ.localeCompare(a.occ)).slice(0, 60).map((l) => `<div class="tk-row"><span>${esc(dayLabel(l.occ.slice(0, 10)))}${l.occ.length > 10 ? ` ${fmtSlot(l.occ.slice(11))}` : ''} · ${l.status === 'skipped' ? 'skipped' : 'done'}</span><button type="button" class="pbtn icon" data-tkdel="${esc(l.occ)}" aria-label="Remove this entry">×</button></div>`).join('') || '<div class="tk-row meta">Nothing yet</div>'}</div>
       </div>`}
       <div class="actions">${isNew ? '' : '<button type="button" class="btn danger" data-tk="remove">Delete</button>'}<span class="grow"></span>
-        <button type="button" class="btn ghost" data-sheet="close">${isNew ? 'Cancel' : 'Close'}</button><button type="submit" class="btn dark">Save</button></div>
+        <button type="button" class="btn ghost" data-sheet="close">Cancel</button><button type="submit" class="btn dark">Save</button></div>
     </form>`;
     const form = sheet.querySelector('form');
     const show = () => {
@@ -1066,7 +1066,7 @@ import * as TK from './tasks.js';
         </button></li>`;
     }).join('');
     return `
-      <header class="head-row"><h1>Dinners</h1><a class="link" href="#today">Done</a></header>
+      <header class="head-row"><h1>Dinners</h1><a class="link" href="#today">Close</a></header>
       <div class="seg3 seg2" role="group" aria-label="Week"><button type="button" data-act="meal-week" data-v="0" aria-pressed="${ui.mealWeek === 0}">This week</button><button type="button" data-act="meal-week" data-v="1" aria-pressed="${ui.mealWeek === 1}">Next week</button></div>
       <p class="home-sum" style="margin:0">${esc(range)} · ${left ? `${plural(left, 'night')} to plan` : 'all planned ✓'}. Evening calendar plans show under each day.</p>
       <div class="card"><ul class="list">${rows}</ul></div>
@@ -1200,7 +1200,7 @@ import * as TK from './tasks.js';
       <div class="tk-head"><span class="tk-icon">${kindMark('tv', 'k-show')}</span><div class="tk-title"><h3>Add a show</h3></div></div>
       <input class="search" name="q" type="search" placeholder="Search TV shows" aria-label="Search TV shows" autocomplete="off">
       <div class="card no-when"><ul class="list" data-results></ul></div>
-      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button></div>
     </form>`;
     const form = sheet.querySelector('form'), box = form.querySelector('[data-results]');
     const note = (msg) => `<li class="row"><div class="meta" style="padding:12px 4px">${esc(msg)}</div></li>`;
@@ -1245,7 +1245,7 @@ import * as TK from './tasks.js';
       </div>
       <p class="hint">${d.checked_at ? `Last refreshed from TVmaze at ${esc(refreshedAt(d.checked_at))}. Updates every 6 hours.` : 'Waiting for its first update from TVmaze.'}</p>
       <div class="actions"><button type="button" class="btn danger" data-s="del">Delete</button><span class="grow"></span>
-        <button type="button" class="btn ghost" data-sheet="close">Close</button><button type="submit" class="btn dark">Save</button></div>
+        <button type="button" class="btn ghost" data-sheet="close">Cancel</button><button type="submit" class="btn dark">Save</button></div>
     </form>`;
     const form = sheet.querySelector('form');
     form.querySelector('[data-s="del"]').onclick = async () => {
@@ -1331,7 +1331,7 @@ import * as TK from './tasks.js';
     const sel = ui.homeSelect;
     return `
       <header class="head-row"><h1>Home</h1><span class="hhead-acts">
-        <button type="button" class="link" data-act="${sel ? 'home-select-cancel' : 'home-select'}" style="min-height:36px">${sel ? 'Cancel' : 'Select'}</button>
+        <button type="button" class="link" data-act="${sel ? 'home-select-cancel' : 'home-select'}">${sel ? 'Cancel' : 'Select'}</button>
         <button type="button" class="sec-add" data-act="home-new" aria-label="Add a home task">${PLUS}</button></span></header>
       ${tiles}
       ${filterRow}
@@ -1471,7 +1471,7 @@ import * as TK from './tasks.js';
       <p class="sub">The last 20 things you checked off, snoozed or logged on this device. Undo any of them.</p>
       ${history.length ? `<div class="card"><ul class="list">${history.map((h) => `<li class="row"><div class="row-main"><div class="t${h.undone ? ' done-t' : ''}">${esc(h.label)}</div><div class="meta">${esc(agoText(h.at))}${h.undone ? ' · undone' : ''}</div></div>
         ${h.undone ? '' : `<button type="button" class="pbtn" data-undo="${h.id}">Undo</button>`}</li>`).join('')}</ul></div>` : '<div class="allclear">Nothing yet. Things you check off or snooze will show up here.</div>'}
-      <div class="actions"><span class="grow"></span><button type="button" class="btn dark" data-sheet="close">Done</button></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button></div>
     </form>`;
     sheet.querySelector('[data-sheet="close"]').onclick = () => sheet.close();
     sheet.querySelectorAll('[data-undo]').forEach((b) => { b.onclick = async () => { b.disabled = true; await undoEntry(b.dataset.undo); openRecent(); }; });
@@ -1589,7 +1589,7 @@ import * as TK from './tasks.js';
         </div>
       </div>`}
       <div class="actions">${isNew ? '' : '<button type="button" class="btn danger" data-h="hide">Delete</button>'}<span class="grow"></span>
-        <button type="button" class="btn ghost" data-sheet="close">${isNew ? 'Cancel' : 'Close'}</button><button type="submit" class="btn dark">Save</button></div>
+        <button type="button" class="btn ghost" data-sheet="close">Cancel</button><button type="submit" class="btn dark">Save</button></div>
     </form>`;
     const form = sheet.querySelector('form');
     const showFor = () => {
@@ -1683,7 +1683,7 @@ import * as TK from './tasks.js';
       <h3>${esc(d0.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))}</h3>
       <button type="button" class="dinner-main day-dinner" data-open="meal:${date}"><span class="dicon">${mealIcon}</span><span style="min-width:0;flex:1"><span class="label">Dinner</span><strong>${ml ? esc(mealLine(ml)) : 'Not planned · tap to plan'}</strong></span></button>
       ${rows.length ? `<div class="card"><ul class="list">${rows.sort((x, y) => (x.at === null) !== (y.at === null) ? (x.at === null ? -1 : 1) : (x.at || 0) - (y.at || 0)).map((x) => x.html).join('')}</ul></div>` : '<div class="allclear">Nothing on this day yet.</div>'}
-      <div class="actions"><button type="button" class="btn ghost" data-open="new:${date}">+ Add a task this day</button><span class="grow"></span><button type="button" class="btn dark" data-sheet="close">Done</button></div>
+      <div class="actions"><button type="button" class="btn ghost" data-open="new:${date}">+ Add a task this day</button><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button></div>
     </form>`;
     const form = sheet.querySelector('form');
     form.querySelector('[data-sheet="close"]').onclick = () => sheet.close();
@@ -2004,7 +2004,7 @@ import * as TK from './tasks.js';
     }
     if (want('dinners')) {
       const ds = (data.meals || []).filter((m) => m.date >= todayYmd()).sort((x, y) => x.date.localeCompare(y.date));
-      out.push(section(`Dinners <span class="n">${ds.length}</span>`, ds.map((m) => allRow({ when: shortDate(m.date), icon: 'fork', cls: 'k-meal', title: esc(mealLine(m)), meta: m.notes ? esc(m.notes) : '', open: `data-act="meal-open" data-date="${m.date}"` })), type === 'dinners' ? '<button type="button" class="link" data-act="go-meals">No dinners planned. Plan this week ›</button>' : null, { key: 'all-dinners' }));
+      out.push(section(`Dinners <span class="n">${ds.length}</span>`, ds.map((m) => allRow({ when: shortDate(m.date), icon: 'fork', cls: 'k-meal', title: esc(mealLine(m)), meta: m.notes ? esc(m.notes) : '', open: `data-act="meal-open" data-date="${m.date}"` })), type === 'dinners' ? 'No dinners planned. <button type="button" class="link" data-act="go-meals">Plan this week ›</button>' : null, { key: 'all-dinners' }));
     }
     if (want('shows')) out.push(showSections(type));
     return out.join('');
@@ -2030,7 +2030,7 @@ import * as TK from './tasks.js';
     if (!type) {
       const rows = ALL_TYPES.map(([k, name, icon, cls]) => `<li class="row"><button type="button" class="row-main lix" data-act="all-type" data-v="${k}">${kindMark(icon, cls)}<span class="t">${name}</span><span class="lix-n">${listCount(k) || ''}</span><span class="lix-go" aria-hidden="true">›</span></button></li>`);
       return `
-      <header class="head-row"><h1>Lists</h1><span class="hhead-acts"><button type="button" class="link" data-act="recent" style="min-height:36px">Recent</button></span></header>
+      <header class="head-row"><h1>Lists</h1><span class="hhead-acts"><button type="button" class="link" data-act="recent">Recent</button></span></header>
       <input class="search" id="allsearch" type="search" placeholder="Search everything" aria-label="Search everything" value="${esc(ui.q)}">
       ${ui.q.trim() ? viewSearch(ui.q.trim()) : `<div class="card no-when lix-card"><ul class="list">${rows.join('')}</ul></div>`}`;
     }
@@ -2088,7 +2088,7 @@ import * as TK from './tasks.js';
     const s = data.settings;
     const hours = (sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}"${+sel === h ? ' selected' : ''}>${new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`).join('');
     return `
-      <header class="head-row"><h1>Settings</h1><a class="link" href="#today">Done</a></header>
+      <header class="head-row"><h1>Settings</h1><a class="link" href="#today">Close</a></header>
       <div class="jump" role="navigation" aria-label="Settings sections"><button type="button" data-act="jump" data-to="set-you">You</button><button type="button" data-act="jump" data-to="set-today">Today</button><button type="button" data-act="jump" data-to="set-calendar">Calendar & people</button><button type="button" data-act="jump" data-to="set-travel">Travel</button><button type="button" data-act="jump" data-to="set-account">Account</button></div>
       <h2 class="set-group" id="set-you">You</h2>
       <form class="setting" id="settings-form">
@@ -2394,7 +2394,7 @@ import * as TK from './tasks.js';
           <label class="field"><span>Resets</span><select data-nb="period">${['monthly', 'quarterly', 'semiannual', 'annual', 'anniversary'].map((p) => `<option value="${p}">${RW.PERIOD_LABEL[p]}</option>`).join('')}</select></label>
         </details>
         <div class="actions"><button type="button" class="btn danger" data-rw="remove">Delete</button><span class="grow"></span>
-          <button type="button" class="btn ghost" data-rw="back">Back</button><button type="submit" class="btn dark">Save</button></div>
+          <button type="button" class="btn ghost" data-rw="back">Cancel</button><button type="submit" class="btn dark">Save</button></div>
       </div>
     </form>`;
     const form = sheet.querySelector('form');
@@ -3241,7 +3241,7 @@ import * as TK from './tasks.js';
     sheet.innerHTML = `<form method="dialog">
       <h3>Add a credit</h3><p class="sub">Which card is it on?</p>
       <div class="card"><ul class="list">${sorted.map((c) => `<li class="row">${kindMark('card', 'k-credit')}<button type="button" class="row-main" data-cardpick="${esc(c.id)}"><div class="t">${esc(c.name)}</div><div class="meta">${esc(rwOwner(c))}</div></button></li>`).join('')}</ul></div>
-      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button></div>
     </form>`;
     sheet.querySelector('form').addEventListener('click', (e) => {
       const b = e.target.closest('[data-cardpick]'); if (!b) return;
@@ -3360,7 +3360,7 @@ import * as TK from './tasks.js';
       <h3>Remind me later</h3>
       ${it ? `<p class="sub">${esc(it.title)}</p>` : ''}
       <div class="card"><ul class="list">${choices.map((c, i) => `<li class="row"><button type="button" class="row-main" data-pick="${i}" style="display:flex;justify-content:space-between;align-items:center"><span class="t">${esc(c.label)}</span><span class="meta" style="margin:0">${esc(c.sub)}</span></button></li>`).join('')}</ul></div>
-      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
+      <div class="actions"><span class="grow"></span><button type="button" class="btn ghost" data-sheet="close">Close</button></div>
     </form>`;
     sheet.querySelector('[data-sheet="close"]').onclick = () => sheet.close();
     sheet.querySelectorAll('[data-pick]').forEach((b) => {

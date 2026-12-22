@@ -268,7 +268,7 @@
   --muted: #5E5E58;
   --faint: #707069;
   --accent: #EA5514;
-  --accent-ink: #C24410;
+  --accent-ink: #BA400F;
   --on-accent: #FFFFFF;
   --now-bg: #FFE36E;
   --now-ink: #5A4300;
@@ -664,7 +664,6 @@ h2 .n { color: var(--muted); font-weight: 600; font-size: 15px; margin-left: 4px
 .pbtn { min-height: 38px; border: 0; border-radius: 12px; background: var(--soft); font-size: 14px; font-weight: 600; color: var(--fg); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 10px; }
 .pbtn.icon { width: 38px; padding: 0; }
 
-.link { border: 0; background: none; padding: 6px 0; font-size: 15px; font-weight: 600; color: var(--accent-ink); text-align: left; }
 
 /* Filters */
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -743,7 +742,8 @@ h2 .n { color: var(--muted); font-weight: 600; font-size: 15px; margin-left: 4px
   background: var(--inverse-bg); color: var(--inverse-fg); padding: 10px 16px; border-radius: 999px; font-size: 14px; font-weight: 600;
   display: flex; gap: 14px; align-items: center; z-index: 20; max-width: calc(100% - 32px); box-shadow: var(--shadow);
 }
-.toast button { border: 0; background: none; color: var(--inverse-fg); font-weight: 800; text-decoration: underline; padding: 12px 16px; margin: -12px -16px; }
+.toast button { border: 0; background: none; color: var(--inverse-fg); font-weight: 800; padding: 6px 12px; margin: -6px -8px -6px 0; border-radius: 999px; background: color-mix(in srgb, var(--inverse-fg) 18%, transparent); position: relative; }
+.toast button::after { content: ""; position: absolute; inset: -8px; }
 
 /* Date and time pickers: drop the browser's square native styling so they match the other rounded fields */
 .field input[type="date"], .field input[type="time"], .field input[type="datetime-local"], .mtimes input, .addrow input[type="date"] {
@@ -808,7 +808,6 @@ section.folded { gap: 0; }
 .filters button { min-height: 40px; position: relative; }
 .filters button::after, .pbtn::after { content: ""; position: absolute; inset: -2px 0; }
 .pbtn { min-height: 40px; position: relative; }
-.link { min-height: 44px; display: inline-flex; align-items: center; }
 .day-dinner { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 0; text-align: left; color: var(--fg); }
 .day-dinner .dicon { width: 38px; height: 38px; border-radius: 12px; background: var(--a-people-bg); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; flex: none; }
 .day-dinner .dicon svg { width: 20px; height: 20px; }
@@ -839,7 +838,6 @@ section.folded { gap: 0; }
 .hsecond { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .hsecond .btn { min-height: 44px; border-radius: 14px; }
 .hmore { display: grid; gap: 2px; padding-bottom: 14px; }
-.hmore .link { justify-content: flex-start; }
 .hmore .card { margin: 4px 0 8px; }
 
 /* Horizontal chip rows scroll sideways only (they could drift up and down) */
@@ -903,7 +901,10 @@ a.weather { color: inherit; text-decoration: none; }
 .hint { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
 .sel { user-select: all; -webkit-user-select: all; font-weight: 600; color: var(--fg); }
 .ok-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 4px; vertical-align: 1px; }
-button.link { border: 0; background: none; padding: 0; color: var(--accent-ink); font-weight: 600; font-size: inherit; text-decoration: underline; }
+/* Text buttons (Show more, Recent, All ›): small pills, with an invisible edge so they're as easy to tap as a big button */
+button.link, a.link { display: inline-flex; align-items: center; justify-content: center; position: relative; flex: none; width: max-content; max-width: 100%; min-width: 44px; min-height: 34px; padding: 5px 14px;
+  border: 0; border-radius: 999px; background: var(--soft); color: var(--accent-ink); font: inherit; font-size: 14px; font-weight: 600; line-height: 1.25; text-align: center; text-decoration: none; }
+.link::after { content: ""; position: absolute; inset: -5px 0; }
 /* Medication form: preset chips, day/date pickers, a time per dose */
 .mpresets { display: flex; flex-wrap: wrap; gap: 6px; }
 .mpresets .chip-btn { min-height: 44px; padding: 0 12px; background: var(--soft); color: var(--fg); }
@@ -1077,7 +1078,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent-ink);
 .row.sw.trow .row-inner { padding: 0 16px; }
 .late-box h3 { margin: 0 0 6px 4px; font-size: 15px; font-weight: 700; color: var(--late); }
 .late-box { margin-bottom: 4px; }
-.late-more { display: block; margin: 2px auto 0; font-size: 14px; }
+button.late-more { display: flex; margin: 8px auto 0; }
 .tpart { margin: 16px 4px 8px; font-size: 15px; font-weight: 700; color: var(--fg); }
 .tpart .n { font-weight: 500; color: var(--muted); margin-left: 4px; }
 .routines { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1157,7 +1158,7 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 .wi.on { color: var(--fg); }
 .wi.off { color: var(--line); }
 .wheel-band { position: absolute; left: 8px; right: 8px; top: 72px; height: 36px; border-radius: 9px; background: var(--soft); pointer-events: none; }
-.wheel-clear { grid-column: 1 / -1; justify-self: center; font-size: 13px; padding: 6px 0 10px; }
+.wheel-clear { grid-column: 1 / -1; justify-self: center; margin: 4px 0 10px; }
 
 /* Event address -> Apple Maps */
 .map-link { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--card); border-radius: 14px; color: var(--fg); text-decoration: none; font-size: 15px; line-height: 1.3; }
@@ -1167,7 +1168,8 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 .map-link:active { opacity: .7; }
 
 /* Consistency pass: every list is [when] [icon] [title] [checkbox]; icons sit in tinted rounded squares */
-.evmark { background: var(--soft); border-radius: 8px; }
+:where(.evmark) { background: var(--soft); border-radius: 8px; } /* the default: a kind's own color (.k-home, .k-meal...) wins */
+.evmark.k-home { background: var(--a-home-bg); }
 .row .evmark { width: 30px; height: 30px; border-radius: 10px; }
 .row .evmark svg { width: 17px; height: 17px; }
 .evmark.k-med { background: var(--a-hoa-bg); }
@@ -1254,8 +1256,8 @@ a.tk-row.tk-link { text-decoration: none; color: inherit; }
 .lix .t { flex: 1; font-weight: 600; }
 .lix-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .lix-go { color: var(--faint); font-size: 22px; line-height: 1; margin-left: 2px; }
-button.lix-back { padding: 0; min-height: 44px; font-size: 17px; font-weight: 600; text-decoration: none; align-self: flex-start; margin: -8px 0 -14px; }
-.tdone-tog { margin-left: auto; font-size: 15px; }
+button.lix-back { padding: 0; background: none; min-height: 44px; font-size: 17px; font-weight: 600; text-decoration: none; align-self: flex-start; margin: -8px 0 -14px; }
+.tdone-tog { margin-left: auto; }
 .tdone .t { color: var(--muted); text-decoration: line-through; }
 .tk-row a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 
@@ -1263,8 +1265,6 @@ button.lix-back { padding: 0; min-height: 44px; font-size: 17px; font-weight: 60
 .gear::after, .trow .tx::after, .mx::after, .mevery button::after, .tday-h::after { content: ""; position: absolute; inset: -6px; }
 .tday-h, .trow .tx, .mx, .mevery button { position: relative; }
 .tday-h::after { inset: -14px 0 -2px; }
-.link { min-width: 44px; }
-.tk-row .link, .head-row a.link { justify-content: flex-end; }
 
 /* iPhone › Settings › Accessibility › Reduce Motion */
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
