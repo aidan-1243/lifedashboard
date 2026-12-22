@@ -8,7 +8,7 @@ import { sendWebPush } from './webpush.js';
 import * as RW from '../public/rewards.js';
 import * as TK from '../public/tasks.js';
 
-const ITEM_FIELDS = ['title', 'notes', 'area', 'kind', 'due_at', 'nag', 'repeat_days', 'top3', 'person_id', 'status', 'snooze_until', 'shared', 'trip_id'];
+const ITEM_FIELDS = ['title', 'notes', 'area', 'kind', 'due_at', 'nag', 'repeat_days', 'top3', 'person_id', 'status', 'snooze_until', 'shared', 'trip_id', 'moved'];
 const PERSON_FIELDS = ['name', 'birthday', 'phone', 'email', 'notes', 'checkin_days', 'bday_notify', 'circle'];
 
 // Your settings for synced calendar events live in event_prefs, keyed by the
@@ -98,6 +98,7 @@ async function route(req, env, ctx) {
     }
     return env.ASSETS.fetch(req);
   } catch (err) {
+    if (err && err.status === 400) return json({ error: err.message }, 400);
     console.error(err);
     return json({ error: 'Something went wrong' }, 500);
   }
@@ -338,6 +339,11 @@ function todoFields(b, tz, prev = null) {
     else out.nag = 0;
     if (n === 'none') det.silent = 1; else delete det.silent;
   }
+  if ('moved' in b) { // one occurrence of a repeating task, moved to another day (see TK.todoOcc)
+    const v = b.moved;
+    if (v && v.occ && /^\d{4}-\d{2}-\d{2}$/.test(v.date || '')) det.moved = { occ: String(v.occ).slice(0, 16), date: v.date, time: /^\d{2}:\d{2}$/.test(v.time || '') ? v.time : null };
+    else delete det.moved;
+  }
   if ('snooze_until' in b) out.snooze_until = b.snooze_until && Date.parse(b.snooze_until) ? new Date(b.snooze_until).toISOString() : null;
   if ('shared' in b) out.shared = b.shared ? 1 : 0;
   out.details = JSON.stringify(det);
@@ -378,13 +384,27 @@ async function reopenTodo(env, id) {
   await clearTodoNags(env, id);
   return { ok: true };
 }
+const repeats = (t) => !!t.repeat && t.repeat !== 'never';
+// Move to another day. A repeating task keeps its schedule: only the occurrence due now moves.
+async function moveTodo(env, id, iso, uid) {
+  const t = await todoRow(env, 'id = ?', id);
+  if (!t) return null;
+  if (!repeats(t)) return updateTodo(env, id, { due_at: iso, snooze_until: null }, uid);
+  const o = TK.todoOcc(t, await todoLogs(env, id), localParts(new Date(), TZ(env)).date);
+  if (!o || o.log) return null;
+  const p = localParts(new Date(iso), TZ(env)), hm = `${pad2(p.h)}:${pad2(p.min)}`;
+  return updateTodo(env, id, { moved: { occ: o.key, date: p.date, time: hm === '09:00' && !o.time ? null : hm }, snooze_until: null }, uid);
+}
 async function updateTodo(env, id, b, uid) {
   const prev = await todoRow(env, 'id = ?', id);
   if (!prev) return null;
+  // A repeating task's date is where its schedule starts. due_at here is only the occurrence that
+  // was showing (Undo sends it back), so it must not move the schedule.
+  if (repeats(prev) && !('repeat_days' in b)) { b = { ...b }; delete b.due_at; }
   const f = todoFields(b, TZ(env), prev);
   if ('title' in f && !f.title) delete f.title;
   const row = await updateRow(env, 'tasks', id, f);
-  if ('due_at' in b || 'nag' in b) await clearTodoNags(env, id);
+  if ('due_at' in b || 'moved' in b || 'nag' in b) await clearTodoNags(env, id);
   if (b.status === 'done') await completeTodo(env, id, uid);
   if (b.status === 'open') await reopenTodo(env, id);
   return taskOut(row);
@@ -444,8 +464,9 @@ async function handleApi(req, env, url, ctx, uid) {
       homeP.then((h) => ({ results: h.tasks })),
       homeP.then((h) => ({ results: h.logs })),
       loadMeals(env, "date('now', '-15 days')", "date('now', '+30 days')").then((results) => ({ results })),
-      env.DB.prepare(`SELECT json_extract(details, '$.name') AS title, json_extract(details, '$.link') AS link, COUNT(*) AS n, MAX(date) AS last FROM tasks
-        WHERE kind = 'meal' AND archived = 0 AND json_extract(details, '$.mkind') = 'cook' AND json_extract(details, '$.name') IS NOT NULL
+      env.DB.prepare(`SELECT json_extract(details, '$.name') AS title, json_extract(details, '$.link') AS link, COUNT(*) AS n, MAX(date) AS last
+        FROM (SELECT date, CASE WHEN json_valid(details) THEN details END AS details FROM tasks WHERE kind = 'meal' AND archived = 0)
+        WHERE json_extract(details, '$.mkind') = 'cook' AND json_extract(details, '$.name') IS NOT NULL
         GROUP BY lower(json_extract(details, '$.name')) ORDER BY last DESC LIMIT 40`).all(),
       getSettings(env, uid),
     ]);
@@ -689,7 +710,7 @@ async function handleApi(req, env, url, ctx, uid) {
     const until = Date.parse(body && body.to);
     if (!ids.length || !until) return json({ error: 'ids and to required' }, 400);
     let moved = 0;
-    for (const id of ids) if (await owns(env, 'items', id, uid)) { await updateTodo(env, id, { due_at: new Date(until).toISOString(), snooze_until: null }, uid); moved++; }
+    for (const id of ids) if (await owns(env, 'items', id, uid) && await moveTodo(env, id, new Date(until).toISOString(), uid)) moved++;
     return json({ ok: true, moved });
   }
 
@@ -1001,6 +1022,9 @@ async function syncEvents(env, events, uid = 1) {
       calendar: e.calendar ? String(e.calendar).slice(0, 100) : null,
     }))
     .filter((e) => !isNaN(e.start));
+  // Nothing readable came through (a Shortcut hiccup, most likely): keep the calendar we have.
+  // The "last synced" time stays put too, so Settings shows it didn't go through.
+  if (!rows.length) return { ok: false, events: 0, error: 'No events received, so your calendar was left as it was.' };
   const stmts = [env.DB.prepare('DELETE FROM events WHERE user_id = ?').bind(uid)];
   for (const e of rows) {
     const shared = isSharedCal(sharedList, e.calendar) ? 1 : 0;
@@ -1209,21 +1233,22 @@ async function runCronFor(env, uid, { force, tz, now, local }) {
   await ensurePeopleReminders(env, tz, local, uid);
   report.sent.push(...await sendHomeReminders(env, tz, local, quiet, now, uid));
   report.sent.push(...await sendShowReminders(env, local, quiet, now, uid));
-  report.sent.push(...await sendRewardsReminders(env, tz, local, now, uid));
+  report.sent.push(...await sendRewardsReminders(env, tz, local, quiet, now, uid));
   report.sent.push(...await sendTaskReminders(env, tz, local, quiet, now, uid));
   const wrapHour = s.wrap_hour === '' || s.wrap_hour === undefined ? 21 : +s.wrap_hour;
   if (wrapHour >= 0 && local.h === wrapHour && s.last_wrap !== local.date) {
-    await sendWrapUp(env, tz, local, uid);
-    await setSetting(env, 'last_wrap', local.date, uid);
-    report.sent.push('wrap-up');
+    if (await sendWrapUp(env, tz, local, uid)) { // a failed send is tried again within the hour
+      await setSetting(env, 'last_wrap', local.date, uid);
+      report.sent.push('wrap-up');
+    }
   }
   // Sunday meal planning nudge (once, at the hour you chose; default 4pm)
   const mealHour = s.meal_plan_hour === '' || s.meal_plan_hour === undefined ? 16 : +s.meal_plan_hour;
   if (mealHour >= 0 && local.wd === 'Sun' && local.h === mealHour && s.last_meal_nudge !== local.date) {
     const left = await unplannedNights(env, local);
-    if (left) await push(env, { to: uid, title: 'Meal planning', message: `${left} night${left === 1 ? '' : 's'} this week (Sun–Sat) still need a dinner plan.`, click: `${env.PUBLIC_URL}/#meals`, priority: 3 });
-    await setSetting(env, 'last_meal_nudge', local.date, uid);
-    if (left) report.sent.push('meal-nudge');
+    const ok = !left || await push(env, { to: uid, title: 'Meal planning', message: `${left} night${left === 1 ? '' : 's'} this week (Sun–Sat) still need a dinner plan.`, click: `${env.PUBLIC_URL}/#meals`, priority: 3 });
+    if (ok) await setSetting(env, 'last_meal_nudge', local.date, uid);
+    if (left && ok) report.sent.push('meal-nudge');
   }
   if (quiet) return report;
 
@@ -1301,7 +1326,7 @@ async function loadMeals(env, fromSql, toSql) {
   const { results } = await env.DB.prepare(`SELECT t.id, t.date, t.details, t.created_at,
       EXISTS (SELECT 1 FROM task_log l WHERE l.task_id = t.id AND l.occ = t.date AND l.status = 'done') AS eaten
     FROM tasks t WHERE t.kind = 'meal' AND t.archived = 0 AND t.date >= ${fromSql} AND t.date <= ${toSql} ORDER BY t.date`).all();
-  return results.map((r) => { const d = JSON.parse(r.details || '{}'); return { task_id: r.id, date: r.date, title: d.name || null, kind: d.mkind || 'cook', link: d.link || null, notes: d.notes || null, eaten: r.eaten ? 1 : 0, updated_at: r.created_at }; });
+  return results.map((r) => { const d = readJson(r.details) || {}; return { task_id: r.id, date: r.date, title: d.name || null, kind: d.mkind || 'cook', link: d.link || null, notes: d.notes || null, eaten: r.eaten ? 1 : 0, updated_at: r.created_at }; });
 }
 
 // ---------- Home tasks, stored as tasks ----------
@@ -1309,7 +1334,7 @@ async function loadMeals(env, fromSql, toSql) {
 async function loadHome(env) {
   const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'home' AND archived = 0").all();
   const tasks = results.map((r) => {
-    const d = r.details ? JSON.parse(r.details) : {};
+    const d = readJson(r.details) || {};
     return { id: r.id, lib_key: d.lib_key || null, name: r.title, room: d.room || null, type: d.type || null, freq: d.freq || 'Annual', months: d.months || '*',
       who: d.who || null, est: d.est || null, first_due: d.first_due || null, notes: d.notes || null, snooze_until: d.snooze || null, hidden: r.archived,
       remind: r.nag ? r.nag_mode : 'none', remind_time: r.nag_time, remind_dow: r.nag_dow, dow: d.dow ?? null, remind_end: d.remind_end || null, remind_dom: d.remind_dom ?? null, remind_to: r.remind_to ?? 0 };
@@ -1359,7 +1384,7 @@ async function syncCreditTasks(env) {
   const stmts = want.map((w) => env.DB.prepare(`INSERT INTO tasks (user_id, kind, title, details, date, repeat, nag, nag_mode, archived, legacy_ref, created_at)
       VALUES (?, 'credit', ?, ?, '2026-01-01', ?, 1, 'daily', 0, ?, ?)
       ON CONFLICT(legacy_ref) DO UPDATE SET user_id = excluded.user_id, title = excluded.title, repeat = excluded.repeat, archived = 0,
-        details = json_patch(COALESCE(tasks.details, '{}'), excluded.details)`)
+        details = json_patch(CASE WHEN json_valid(tasks.details) THEN tasks.details ELSE '{}' END, excluded.details)`)
     .bind(w.owner, w.title, JSON.stringify(w.details), w.repeat, w.ref, nowIso()));
   stmts.push(env.DB.prepare("UPDATE tasks SET archived = 1 WHERE kind = 'credit' AND legacy_ref NOT IN (SELECT value FROM json_each(?))").bind(JSON.stringify(want.map((w) => w.ref))));
   for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
@@ -1419,7 +1444,7 @@ async function syncPeopleTasks(env, uid, personId = null) {
   }
   const stmts = want.map((w) => env.DB.prepare(`INSERT INTO tasks (user_id, kind, title, details, date, repeat, nag, nag_mode, archived, legacy_ref, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'hourly', 0, ?, ?)
-      ON CONFLICT(legacy_ref) DO UPDATE SET title = excluded.title, details = excluded.details, date = excluded.date, repeat = excluded.repeat, archived = 0,
+      ON CONFLICT(legacy_ref) DO UPDATE SET title = excluded.title, details = json_patch(CASE WHEN json_valid(tasks.details) THEN tasks.details ELSE '{}' END, excluded.details), date = excluded.date, repeat = excluded.repeat, archived = 0,
         nag = CASE WHEN ? IS NULL THEN tasks.nag ELSE excluded.nag END`)
     .bind(uid, w.kind, w.title, JSON.stringify(w.details), w.date, w.repeat, w.nag ?? 0, w.ref, nowIso(), w.nag));
   // Anything this person (or everyone, on a full sync) no longer has is archived
@@ -1438,7 +1463,10 @@ function taskFields(b) {
   const hhmm = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null);
   if ('title' in b) out.title = String(b.title || '').trim().slice(0, 120);
   if ('kind' in b) out.kind = ['task', 'habit', 'med', 'home', 'birthday', 'pdate', 'catchup', 'credit', 'meal', 'show'].includes(b.kind) ? b.kind : 'task';
-  if ('details' in b) out.details = b.details && typeof b.details === 'object' ? JSON.stringify(b.details).slice(0, 4000) : null;
+  if ('details' in b) {
+    out.details = b.details && typeof b.details === 'object' ? JSON.stringify(b.details) : null;
+    if (out.details && out.details.length > 20000) throw Object.assign(new Error('That note is too long to save.'), { status: 400 }); // never cut it: half a JSON can't be read back
+  }
   if ('date' in b) out.date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : null;
   if ('time' in b) out.time = hhmm(b.time);
   if ('repeat' in b) out.repeat = TASK_REPEATS.includes(b.repeat) ? b.repeat : 'never';
@@ -1459,7 +1487,11 @@ function taskFields(b) {
   if ('sort' in b) out.sort = Math.round(+b.sort) || 0;
   return out;
 }
-const taskOut = (t) => (t ? { ...t, details: t.details ? JSON.parse(t.details) : null, custom: t.custom ? JSON.parse(t.custom) : null } : t);
+// One unreadable row must not take the whole app (or everyone's reminders) down
+function readJson(s) {
+  try { return s ? JSON.parse(s) : null; } catch (err) { console.error('unreadable task JSON', err); return null; }
+}
+const taskOut = (t) => (t ? { ...t, details: readJson(t.details), custom: readJson(t.custom) } : t);
 async function loadTasks(env, uid) {
   const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE archived = 0 AND (user_id = ? OR shared = 1) ORDER BY sort, id').bind(uid).all();
   const ids = results.map((t) => t.id);
@@ -1528,7 +1560,7 @@ async function sendTaskReminders(env, tz, local, quiet, now, uid) {
 //  - one morning notification (at their briefing hour or later) listing credits that run out within 3 days
 //  - a "keep or cancel?" task 30 days before an annual fee renews (daily nag until done)
 //  - a "use it" task 30 days before a certificate expires (daily nag until done)
-async function sendRewardsReminders(env, tz, local, now, uid) {
+async function sendRewardsReminders(env, tz, local, quiet, now, uid) {
   const rw = await loadRewards(env);
   const mine = rw.cards.filter((c) => c.owner === uid);
   if (!mine.length) return [];
@@ -1536,20 +1568,23 @@ async function sendRewardsReminders(env, tz, local, now, uid) {
   const sent = [];
   const s = await getSettings(env, uid);
   const key = `rw:${uid}:${local.date}`;
-  if (local.h >= Math.max(8, +s.briefing_hour || 8) && !(await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first())) {
+  // If a send fails it's tried again every 15 minutes until quiet hours
+  const startHour = Math.max(8, +s.briefing_hour || 8);
+  if (local.h >= startHour && (local.h === startHour || !quiet) && !(await env.DB.prepare('SELECT 1 FROM home_nags WHERE key = ?').bind(key).first())) {
     // Each credit's task says whether to remind and how many days before it ends (default 3)
     const prefs = Object.fromEntries((await env.DB.prepare("SELECT legacy_ref, nag, details FROM tasks WHERE kind = 'credit' AND user_id = ? AND archived = 0").bind(uid).all()).results
-      .map((r) => [r.legacy_ref, { nag: r.nag, lead: (JSON.parse(r.details || '{}').lead) || 3 }]));
+      .map((r) => [r.legacy_ref, { nag: r.nag, lead: (readJson(r.details) || {}).lead || 3 }]));
     const pref = (x) => prefs[`credit:${x.c.id}:${x.b.id}`] || { nag: 1, lead: 3 };
     const soon = RW.openCredits(ctx, mine).filter((x) => x.dated && pref(x).nag && x.days <= pref(x).lead).sort((a, z) => a.days - z.days || z.left - a.left);
+    let ok = true;
     if (soon.length) {
       const total = soon.reduce((a, x) => a + x.left, 0);
-      const ok = await push(env, { to: uid, tag: 'rw-credits', priority: 4, click: `${env.PUBLIC_URL}/#rewards`,
+      ok = await push(env, { to: uid, tag: 'rw-credits', priority: 4, click: `${env.PUBLIC_URL}/#rewards`,
         title: `${soon.length} credit${soon.length > 1 ? 's' : ''} ending soon · ${RW.money(total)} left`,
         message: soon.slice(0, 4).map((x) => `${x.b.name} ${RW.money(x.left)} (${x.c.name})`).join(', ') + (soon.length > 4 ? ` +${soon.length - 4} more` : '') });
       if (ok) sent.push(key);
     }
-    await env.DB.prepare('INSERT INTO home_nags (key, last_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').bind(key, now.toISOString()).run();
+    if (ok) await env.DB.prepare('INSERT INTO home_nags (key, last_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').bind(key, now.toISOString()).run();
   }
   const nine = zonedToUtc(local.y, local.m, local.d, 9, 0, tz).toISOString();
   const stmts = [];
@@ -1665,7 +1700,7 @@ async function searchShows(q) {
 }
 // Fetch one show and save it. Returns [before, after] details.
 async function refreshShow(env, row) {
-  const before = JSON.parse(row.details || '{}');
+  const before = readJson(row.details) || {};
   const s = await tvGet(`/shows/${before.tvmaze}?embed[]=nextepisode&embed[]=previousepisode`);
   const e = s._embedded || {};
   const after = { ...before, service: tvService(s), status: s.status, next: tvEp(e.nextepisode), prev: tvEp(e.previousepisode), checked_at: nowIso() };
@@ -1678,9 +1713,11 @@ async function refreshShows(env, users) {
   const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0").all();
   const out = [];
   for (const row of results) {
-    const d = JSON.parse(row.details || '{}');
+    const d = readJson(row.details) || {};
     if (!d.tvmaze || (d.checked_at && Date.now() - Date.parse(d.checked_at) < 6 * 3600000)) continue;
-    const [before, after] = await refreshShow(env, row);
+    let before, after;
+    try { [before, after] = await refreshShow(env, row); }
+    catch (err) { console.error('show refresh failed', row.id, err); continue; } // one bad show must not hold up the rest
     out.push(row.title);
     if (!before.checked_at || after.remind === 'off' || after.watchlist) continue; // first look, reminders off or To watch: nothing to announce
     const svc = after.watch_on || after.service;
@@ -1699,7 +1736,7 @@ async function sendShowReminders(env, local, quiet, now, uid) {
   const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'show' AND archived = 0").all();
   const sent = [];
   for (const row of results) {
-    const d = JSON.parse(row.details || '{}');
+    const d = readJson(row.details) || {};
     if (d.remind === 'off' || d.watchlist || (showWho(row) !== 0 && showWho(row) !== uid)) continue;
     // prev too: the refresh may already have moved past an episode that aired during quiet hours
     for (const e of [d.prev, d.next]) {
@@ -1754,7 +1791,7 @@ async function sendWrapUp(env, tz, local, uid = 1) {
   if (left.n) lines.push(`${left.n} still open: tap to move ${left.n === 1 ? 'it' : 'them'} to tomorrow`);
   else lines.push('Nothing left over. Nice.');
   if (habits.n) lines.push(`Routines: ${habitDone.n} of ${habits.n}`);
-  await push(env, { to: uid, title: 'Evening wrap-up', message: lines.join('\n'), priority: 2 });
+  return push(env, { to: uid, title: 'Evening wrap-up', message: lines.join('\n'), priority: 2 });
 }
 
 // Nights this week (Sunday through Saturday, from today on) with no meal plan

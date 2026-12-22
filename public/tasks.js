@@ -125,8 +125,15 @@ export const describeNag = (t) => {
 //   One-off without a date: open until done; it's logged on the day you finish it.
 //   Repeating: the latest occurrence up to today that's after the last one you logged
 //   (older missed ones just count as missed), else the next one coming up.
+// Moving a repeating task to another day only moves the occurrence that's due: it's kept in
+// details.moved = { occ, date, time } and ignored once that occurrence is no longer the open one.
 // Returns { date, time, key, log, late, future, undated } or null (nothing left).
 export function todoOcc(t, logs, today) {
+  const o = scheduledOcc(t, logs, today), mv = t.details && t.details.moved;
+  if (!o || o.log || !mv || mv.occ !== o.key) return o;
+  return { ...o, date: mv.date, time: mv.time || '', late: mv.date < today, future: mv.date > today };
+}
+function scheduledOcc(t, logs, today) {
   const mine = logs.filter((l) => l.task_id === t.id).sort((a, z) => a.occ.localeCompare(z.occ));
   const byOcc = new Map(mine.map((l) => [l.occ, l]));
   if (!t.repeat || t.repeat === 'never') {
@@ -144,7 +151,9 @@ export function todoOcc(t, logs, today) {
       const key = occKey(d, list[k]);
       if (key > last) {
         // Today's later times aren't due yet: prefer the earliest open one today
-        if (d === today) { const first = list.find((tm) => occKey(d, tm) > last); return { date: d, time: first, key: occKey(d, first), log: null, late: false, future: false }; }
+        // (past one you've moved to another day)
+        const mv = (t.details && t.details.moved) || {};
+        if (d === today) { const open = list.filter((tm) => occKey(d, tm) > last); const first = open.find((tm) => !(mv.occ === occKey(d, tm) && mv.date > today)) ?? open[0]; return { date: d, time: first, key: occKey(d, first), log: null, late: false, future: false }; }
         return { date: d, time: list[k], key, log: null, late: true, future: false };
       }
     }

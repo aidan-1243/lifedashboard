@@ -3256,9 +3256,9 @@ import * as TK from './tasks.js';
   async function markDone(id) {
     const it = data.items.find((i) => i.id === id);
     await api(`/api/items/${id}/done`, { body: {} });
-    const undo = remember(`Done: ${it ? it.title : 'Task'}`, { k: 'item', id, prev: { status: 'open', due_at: it ? it.due_at : null, snooze_until: it ? it.snooze_until : null } });
+    const undo = remember(`Done: ${it ? it.title : 'Task'}`, { k: 'item', id, prev: { status: 'open', snooze_until: it ? it.snooze_until : null } }); // finishing never changes the date, so Undo doesn't either
     await refresh();
-    toast(it && it.repeat_days ? 'Done. Rescheduled.' : 'Done', undo);
+    toast('Done', undo);
   }
 
   // "Later": pick how long to snooze.
@@ -3380,7 +3380,7 @@ import * as TK from './tasks.js';
       (async () => {
         // Each keeps its time of day (or 9am if it had none)
         for (const it of items) { const t = new Date(it.due_at); const to = new Date(+startOfDay() + DAY); to.setHours(hasTime(it.due_at) ? t.getHours() : 9, hasTime(it.due_at) ? t.getMinutes() : 0, 0, 0); await api('/api/wrap/move', { body: { ids: [it.id], to: to.toISOString() } }); }
-        const undo = remember(`Moved ${plural(items.length, 'task')} to tomorrow`, { k: 'items', list: items.map((i) => ({ id: i.id, prev: { due_at: i.due_at } })) });
+        const undo = remember(`Moved ${plural(items.length, 'task')} to tomorrow`, { k: 'items', list: items.map((i) => ({ id: i.id, prev: i.repeat ? { moved: (i.task.details || {}).moved || null, snooze_until: i.snooze_until } : { due_at: i.due_at, snooze_until: i.snooze_until } })) });
         await refresh(); toast(`Moved ${plural(items.length, 'task')} to tomorrow`, undo);
       })().catch((err) => toast(err.message));
       return;
