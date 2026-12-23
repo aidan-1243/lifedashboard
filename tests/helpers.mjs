@@ -1,6 +1,6 @@
 // Runs the real server code against a throwaway in-memory database (never your data, never the internet).
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import worker from '../src/worker.js';
 
 const root = new URL('../', import.meta.url);
@@ -9,10 +9,6 @@ const read = (f) => readFileSync(new URL(f, root), 'utf8');
 export function makeDb() {
   const db = new DatabaseSync(':memory:');
   db.exec(read('schema.sql'));
-  db.exec('ALTER TABLE people ADD COLUMN circle TEXT'); // live has it; schema.sql only mentions it in a comment
-  const files = readdirSync(new URL('migrations/', root)).filter((f) => f.endsWith('.sql')).map((f) => f.slice(0, -4)).sort(); // without ".sql", so tasks runs before tasks-home
-  for (const f of files) db.exec(read(`migrations/${f}.sql`));
-  db.exec('DELETE FROM tasks');
   return db;
 }
 

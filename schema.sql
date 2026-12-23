@@ -1,224 +1,189 @@
--- Life Dashboard schema. Safe to re-run.
+-- Life's database, exactly as it is online (checked 2026-12-22). A new, empty copy = this one file.
+-- Safe to re-run: it only adds what is missing.
+-- Changing the database: add migrations/YYYY-MM-DD-what.sql AND make the same change here (the tests build their database from this file).
 
-CREATE TABLE IF NOT EXISTS items (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  notes TEXT,
-  area TEXT,                      -- hoa | travel | people | home | work
-  kind TEXT NOT NULL DEFAULT 'task', -- task | note
-  due_at TEXT,                    -- ISO UTC
-  nag TEXT NOT NULL DEFAULT 'once', -- none | once | hourly | 15m
-  repeat_days INTEGER,            -- recurring (e.g. HVAC filter every 90 days)
-  top3 INTEGER NOT NULL DEFAULT 0,
-  person_id INTEGER,
-  status TEXT NOT NULL DEFAULT 'open', -- open | done
-  snooze_until TEXT,
-  last_notified_at TEXT,
-  notify_count INTEGER NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT 'manual', -- manual | wayfare | ...
-  external_id TEXT UNIQUE,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  done_at TEXT
+-- ---- Who uses the app, and settings ----
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  email TEXT UNIQUE,              -- the Cloudflare Access sign-in email
+  name TEXT,
+  service_token TEXT UNIQUE       -- Access service token Client ID for this person's Shortcuts (optional)
 );
-CREATE INDEX IF NOT EXISTS items_open ON items(status, due_at);
+CREATE TABLE IF NOT EXISTS settings ( -- all text. Person 1: plain keys; others: "u2:wrap_hour"
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS push_subs ( -- phones with notifications on
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  device TEXT,
+  created_at TEXT NOT NULL,
+  last_ok_at TEXT,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs(user_id);
 
+-- ---- Tasks: almost everything in the app (see "Data model" in CLAUDE.md) ----
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  shared INTEGER NOT NULL DEFAULT 0,       -- 1 = both people see it
+  kind TEXT NOT NULL DEFAULT 'task',       -- task | habit | med | home | birthday | pdate | catchup | credit | meal | show
+  title TEXT NOT NULL,
+  details TEXT,                            -- JSON, per kind
+  date TEXT,                               -- YYYY-MM-DD: the day, or where a repeating schedule starts
+  time TEXT,                               -- HH:MM or NULL (no time)
+  repeat TEXT NOT NULL DEFAULT 'never',
+  custom TEXT,                             -- JSON for repeat = custom
+  nag INTEGER NOT NULL DEFAULT 0,          -- 1 = keep reminding until done
+  nag_mode TEXT NOT NULL DEFAULT 'hourly', -- hourly | daily | weekly
+  nag_time TEXT,
+  nag_dow INTEGER,
+  remind_to INTEGER,                       -- user id, 0 = both, NULL = owner
+  snooze_until TEXT,
+  sort INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,     -- 1 = deleted
+  legacy_ref TEXT UNIQUE,                  -- the unique outside id: bday:12, meal:2026-12-22, x:wayfare:...
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_user ON tasks(user_id, kind, archived);
+CREATE TABLE IF NOT EXISTS task_log (      -- one row per done or skipped occurrence
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  occ TEXT NOT NULL,                       -- which occurrence: YYYY-MM-DD, or "YYYY-MM-DD HH:MM" if it has times
+  status TEXT NOT NULL DEFAULT 'done',     -- done | partial | skipped
+  amount REAL,
+  at TEXT NOT NULL,
+  by_user INTEGER,
+  how TEXT,                                -- talks: call | text | saw
+  who TEXT,                                -- talks: who reached out
+  UNIQUE (task_id, occ)
+);
+-- Reminders already sent, so they don't repeat too soon
+CREATE TABLE IF NOT EXISTS task_nags (key TEXT PRIMARY KEY, last_at TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS home_nags (key TEXT PRIMARY KEY, last_at TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1);
+
+-- ---- People ----
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  birthday TEXT,                  -- YYYY-MM-DD or --MM-DD (year unknown)
+  birthday TEXT,                           -- YYYY-MM-DD or --MM-DD (year unknown)
   phone TEXT,
   email TEXT,
   notes TEXT,
-  checkin_days INTEGER,           -- null = not tracked for reach-outs
+  checkin_days INTEGER,                    -- NULL = not tracked for catch-ups
   last_contact_at TEXT,
   last_contact_how TEXT,
-  external_id TEXT UNIQUE,        -- vCard UID
-  bday_remind INTEGER NOT NULL DEFAULT 0, -- nag hourly on their birthday until done
-  bday_notify INTEGER NOT NULL DEFAULT 1  -- 0 = keep the date, but don't show it on Today or in the briefing
+  external_id TEXT UNIQUE,                 -- vCard UID
+  bday_remind INTEGER NOT NULL DEFAULT 0,  -- 1 = nag hourly on their birthday until done
+  bday_notify INTEGER NOT NULL DEFAULT 1,  -- 0 = keep the date, but not on Today or in the briefing
+  circle TEXT,                             -- family | close | friends | NULL
+  user_id INTEGER NOT NULL DEFAULT 1
 );
--- Older databases, run once:  ALTER TABLE people ADD COLUMN bday_notify INTEGER NOT NULL DEFAULT 1;
-
--- Your settings for synced calendar events. Key: "one:<title>|<start>" or "all:<lowercased title>".
-CREATE TABLE IF NOT EXISTS event_prefs (
-  key TEXT PRIMARY KEY,
-  hidden INTEGER,                 -- 1 hide, 0 show (overrides the "hide birthday events" setting)
-  leave INTEGER,                  -- 1 always leave-by alert, 0 never, NULL = when it has a location
-  travel_min INTEGER,
-  note TEXT,
-  label TEXT
-);
--- For databases created before bday_remind existed, run once:
---   ALTER TABLE people ADD COLUMN bday_remind INTEGER NOT NULL DEFAULT 0;
-
-CREATE TABLE IF NOT EXISTS contact_log (
+CREATE TABLE IF NOT EXISTS person_dates (  -- anniversaries and other important dates
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   person_id INTEGER NOT NULL,
-  how TEXT,
-  at TEXT NOT NULL
+  label TEXT NOT NULL,
+  date TEXT NOT NULL,                      -- YYYY-MM-DD or --MM-DD
+  remind INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (person_id, label, date)
+);
+CREATE TABLE IF NOT EXISTS gifts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL,
+  idea TEXT NOT NULL,
+  link TEXT,
+  status TEXT NOT NULL DEFAULT 'idea',     -- idea | bought | given
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS events (
+-- ---- Calendar, trips, documents ----
+CREATE TABLE IF NOT EXISTS events (        -- wiped and re-sent by each calendar sync
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
   start_at TEXT NOT NULL,
   end_at TEXT,
   all_day INTEGER NOT NULL DEFAULT 0,
   location TEXT,
-  travel_min INTEGER              -- minutes from home, sent by the Shortcut (optional)
+  travel_min INTEGER,                      -- not used any more
+  user_id INTEGER NOT NULL DEFAULT 1,
+  calendar TEXT,
+  shared INTEGER NOT NULL DEFAULT 0
 );
-
+CREATE INDEX IF NOT EXISTS events_user ON events(user_id, start_at);
+CREATE TABLE IF NOT EXISTS event_prefs (   -- your choices for calendar events
+  key TEXT PRIMARY KEY,                    -- "one:<title>|<start>" or "all:<lowercased title>"; person 2: "u2|..."
+  hidden INTEGER,                          -- 1 hide, 0 show (overrides the "hide birthday events" setting)
+  leave INTEGER,                           -- not used any more
+  travel_min INTEGER,                      -- not used any more
+  note TEXT,
+  label TEXT
+);
 CREATE TABLE IF NOT EXISTS trips (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  start_date TEXT NOT NULL,       -- YYYY-MM-DD
+  start_date TEXT NOT NULL,                -- YYYY-MM-DD
   end_date TEXT,
-  link TEXT,                      -- e.g. the Wayfare artifact
+  link TEXT,
   source TEXT NOT NULL DEFAULT 'manual',
   external_id TEXT UNIQUE
 );
-
--- Passport, Global Entry, etc. Each one keeps a linked renewal reminder in items.
-CREATE TABLE IF NOT EXISTS documents (
+CREATE TABLE IF NOT EXISTS documents (     -- passport etc.; each keeps a linked renewal task (x:doc:<id>)
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  expires_on TEXT NOT NULL,       -- YYYY-MM-DD
+  expires_on TEXT NOT NULL,                -- YYYY-MM-DD
   remind_months INTEGER NOT NULL DEFAULT 9,
-  notes TEXT
-);
-
--- Close circle. people.circle: 'family' | 'close' | 'friends' | NULL
---   Older databases, run once: ALTER TABLE people ADD COLUMN circle TEXT;
-CREATE TABLE IF NOT EXISTS gifts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER NOT NULL,
-  idea TEXT NOT NULL,
-  link TEXT,
-  status TEXT NOT NULL DEFAULT 'idea',   -- idea | bought | given
-  created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS person_dates (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER NOT NULL,
-  label TEXT NOT NULL,            -- Anniversary, etc.
-  date TEXT NOT NULL,             -- YYYY-MM-DD or --MM-DD
-  remind INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (person_id, label, date)
-);
-
--- ---- Old tables, replaced by tasks / task_log (docs/tasks-design.md) ----
--- Kept here only so the older migrations still run on a new database;
--- migrations/2026-11-25-drop-old-tables.sql removes them (meds, med_logs, med_nags, meals,
--- home_tasks, home_log, habits, habit_logs). Nothing in the app reads them.
-
--- Medications: scheduled doses, a taken log, and reminder state
-CREATE TABLE IF NOT EXISTS meds (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  dose TEXT,
-  times TEXT NOT NULL,            -- "08:00,20:00"
-  freq TEXT NOT NULL DEFAULT 'daily',   -- daily | weekly | monthly (see public/meds.js)
-  interval_n INTEGER NOT NULL DEFAULT 1,
-  weekdays TEXT,                  -- weekly: "1,4" (0 = Sunday)
-  month_day INTEGER,              -- monthly: 1-31
-  start_date TEXT,                -- YYYY-MM-DD; anchors "every N"
   notes TEXT,
-  active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT
-);
-CREATE TABLE IF NOT EXISTS med_logs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  med_id INTEGER NOT NULL,
-  date TEXT NOT NULL,             -- local YYYY-MM-DD
-  slot TEXT NOT NULL,             -- "08:00"
-  taken_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'taken',  -- taken | skipped
-  UNIQUE (med_id, date, slot)
-);
-CREATE TABLE IF NOT EXISTS med_nags (
-  key TEXT PRIMARY KEY,
-  last_at TEXT NOT NULL,
-  count INTEGER NOT NULL DEFAULT 1
+  user_id INTEGER NOT NULL DEFAULT 1
 );
 
--- Meals: one dinner plan per day
-CREATE TABLE IF NOT EXISTS meals (
-  date TEXT PRIMARY KEY,          -- YYYY-MM-DD
-  title TEXT,                     -- what you're making (or where you're eating)
-  kind TEXT NOT NULL DEFAULT 'cook',  -- cook | out | leftovers | skip
-  link TEXT,                      -- recipe
-  notes TEXT,
-  updated_at TEXT,
-  eaten INTEGER NOT NULL DEFAULT 0   -- 1 = already ate; hides it from Today
+-- ---- Rewards (shared by the household) ----
+CREATE TABLE IF NOT EXISTS rw_cards (
+  id TEXT PRIMARY KEY,
+  owner INTEGER NOT NULL,                  -- user id whose card it is
+  data TEXT NOT NULL,                      -- JSON: name, issuer, fee, renews, currency, benefits, certs, ...
+  updated_at TEXT
 );
--- Older databases, run once: ALTER TABLE meals ADD COLUMN eaten INTEGER NOT NULL DEFAULT 0;
-
--- Home maintenance (merged from the Home Maintenance artifact; logic in public/home.js)
-CREATE TABLE IF NOT EXISTS home_tasks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  lib_key TEXT UNIQUE,            -- "lib:<n>" for library tasks, NULL for your own
-  name TEXT NOT NULL,
-  room TEXT,
-  type TEXT,
-  freq TEXT NOT NULL,
-  months TEXT NOT NULL DEFAULT '*',
-  who TEXT,
-  est TEXT,
-  first_due TEXT,
-  notes TEXT,
-  snooze_until TEXT,
-  hidden INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS home_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  task_id INTEGER NOT NULL,
-  date TEXT NOT NULL,
-  skipped INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (task_id, date)
-);
-
-CREATE TABLE IF NOT EXISTS habits (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  sort INTEGER NOT NULL DEFAULT 0,
-  archived INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS habit_logs (
-  habit_id INTEGER NOT NULL,
-  date TEXT NOT NULL,             -- YYYY-MM-DD, local
-  PRIMARY KEY (habit_id, date)
-);
-
--- ---- end of old tables ----
-
--- Leave-by alerts already sent (so a re-sync doesn't repeat them)
-CREATE TABLE IF NOT EXISTS event_alerts (
-  key TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS rw_logs (       -- each use of a credit
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL,
+  benefit_id TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  period TEXT,                             -- "2026-11", "2026-Q4", "2026-H2", "2026"
+  kind TEXT NOT NULL DEFAULT 'use',        -- use | ytd | bonus
+  amount REAL NOT NULL,
+  date TEXT,
+  note TEXT,
+  extra TEXT,                              -- JSON (points, cash, cpp for bonuses)
+  by_user INTEGER,
   at TEXT NOT NULL
 );
--- Events gained travel time for leave-by alerts. Older databases, run once:
---   ALTER TABLE events ADD COLUMN travel_min INTEGER;
+CREATE INDEX IF NOT EXISTS rw_logs_card ON rw_logs(card_id, year);
+CREATE TABLE IF NOT EXISTS rw_points (     -- balances per person (JSON by program)
+  user_id INTEGER PRIMARY KEY,
+  balances TEXT NOT NULL DEFAULT '{}',
+  updated TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS rw_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
-CREATE TABLE IF NOT EXISTS auth_failures (
+-- ---- Not used any more, but still in the live database ----
+CREATE TABLE IF NOT EXISTS contact_log (   -- old talks, kept as a backup (talks are in task_log now)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL,
+  how TEXT,
+  at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_failures ( -- wrong passwords, from before Cloudflare Access was the sign-in
   ip TEXT NOT NULL,
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS auth_failures_ip ON auth_failures(ip, at);
 
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY,
-  email TEXT UNIQUE,              -- the Cloudflare Access sign-in email
-  name TEXT,
-  ntfy_topic TEXT,                -- old; dropped by migrations/2026-11-25-drop-ntfy.sql
-  service_token TEXT UNIQUE       -- Access service token Client ID for this person's Shortcuts (optional)
-);
+-- ---- What a new copy starts with ----
 INSERT OR IGNORE INTO users (id, email, name) VALUES (1, 'aidan.mccoy6@gmail.com', 'Aidan');
--- Per-person columns (user_id on items, people, habits, meds, events, documents; items.shared) are
--- added by migrations/2026-11-23-two-people.sql. Run it after this file on a new database too.
-
-CREATE TABLE IF NOT EXISTS settings (
-  key TEXT PRIMARY KEY,
-  value TEXT
-);
 INSERT OR IGNORE INTO settings (key, value) VALUES
   ('quiet_start', '22'),
   ('quiet_end', '7'),
