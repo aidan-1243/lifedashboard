@@ -87,5 +87,9 @@
     apply,
   };
   apply();
+  // Ask for the data right away, while the rest of the app is still loading (send() in app.js picks it up).
+  let actingAs = null;
+  try { actingAs = location.hostname === 'localhost' && localStorage.getItem('life_dev_user'); } catch (_) {}
+  if (!actingAs) { window.lifeState = fetch('/api/state', { redirect: 'manual' }); window.lifeState.catch(() => {}); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) apply(); });
 })();

@@ -18,18 +18,13 @@ import * as TK from './tasks.js';
   const app = document.getElementById('app');
   const dock = document.getElementById('dock');
   const nav = document.getElementById('nav');
-  const capForm = document.getElementById('capture');
-  const capInput = document.getElementById('cap');
-  const parsedEl = document.getElementById('parsed');
+  const addBtn = document.getElementById('capture'); // the round + button
   const sheet = document.getElementById('sheet');
   const toastEl = document.getElementById('toast');
 
-  let token = '';
-  try { token = localStorage.getItem('life_token') || ''; } catch (_) { /* storage blocked */ }
   let data = { items: [], people: [], events: [], trips: [], documents: [], tasks: [], task_log: [], gifts: [], person_dates: [], meds: [], med_logs: [], home_tasks: [], home_log: [], meals: [], meal_titles: [], settings: {} };
   let weather = null;
   let weatherAt = 0;
-  let needLogin = false; // only used for local development (online, Cloudflare Access is the sign-in)
   let loaded = false;
   const ui = { rwTab: 'use', rwWho: 'all', rwType: 'all', peopleFilter: 'birthdays', peopleQuery: '', showDone: false, q: '', homeView: 'now', homeRoom: '', homeQ: '', mealWeek: 0 };
   const CIRCLES = { family: 'Family', close: 'Close friend', friends: 'Friend' };
@@ -194,7 +189,7 @@ import * as TK from './tasks.js';
     return mine.out;
   }
   async function send(path, opts) {
-    const headers = token ? { authorization: `Bearer ${token}` } : {};
+    const headers = {};
     // Test copy only: act as another person (the server ignores this anywhere else).
     if (location.hostname === 'localhost') { try { const u = localStorage.getItem('life_dev_user'); if (u) headers['x-dev-user'] = u; } catch (_) { /* ignore */ } }
     if (opts.headers) Object.assign(headers, opts.headers);
@@ -202,7 +197,9 @@ import * as TK from './tasks.js';
     let body = opts.body;
     if (body && typeof body !== 'string') { headers['content-type'] = 'application/json'; body = JSON.stringify(body); }
     const method = opts.method || (body ? 'POST' : 'GET');
-    const res = await fetch(path, { method, headers, body, redirect: 'manual' })
+    const early = path === '/api/state' && window.lifeState; // theme.js already asked for the first one
+    if (early) window.lifeState = null;
+    const res = await (early || fetch(path, { method, headers, body, redirect: 'manual' }))
       .catch(() => { throw new Error(`Couldn't ${method === 'GET' ? 'load' : 'save'}. Check your connection.`); });
     // Cloudflare Access session expired: reload so the gate can ask for a new email code.
     if (res.type === 'opaqueredirect' || res.status === 403) {
@@ -211,7 +208,6 @@ import * as TK from './tasks.js';
       if (Date.now() - last > 30000) location.reload(); // at most once per 30s, so it can't loop
       throw new Error('Your sign-in expired. Reload the page to sign in again.');
     }
-    if (res.status === 401) { token = ''; needLogin = true; render(); throw new Error('Wrong password'); }
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.error || `Error ${res.status}`);
     if (out && out._state) { freshState = { data: out._state, at: Date.now() }; delete out._state; }
@@ -219,7 +215,7 @@ import * as TK from './tasks.js';
   }
 
   // State that came back with the last change; refresh() uses it instead of fetching again.
-  let freshState = null;
+  let freshState = null, bootVersion = '';
   async function refresh() {
     const fresh = freshState && Date.now() - freshState.at < 5000 ? freshState.data : null;
     freshState = null;
@@ -227,27 +223,23 @@ import * as TK from './tasks.js';
     medsFromTasks();
     itemsFromTasks();
     loaded = true;
+    bootVersion ||= data.version || '';
     if (window.lifeTheme && data.settings && data.settings.weather_lat) window.lifeTheme.setLocation(data.settings.weather_lat, data.settings.weather_lon);
     if (window.lifeTheme && data.settings && data.settings.palette) window.lifeTheme.setPalette(data.settings.palette);
-    needLogin = false;
     if (Date.now() - weatherAt > 20 * 60000) {
       weatherAt = Date.now();
       api('/api/weather').then((w) => { weather = w; if (currentView() === 'today') render(); }).catch(() => {});
     }
-    if (data.auth === 'access' && token) {
-      // Online the email-code gate is the sign-in: forget any saved password.
-      token = '';
-      try { localStorage.removeItem('life_token'); } catch (_) { /* ignore */ }
-    }
     render();
   }
 
-  function logout() {
-    token = '';
-    try { localStorage.removeItem('life_token'); } catch (_) { /* ignore */ }
-    if (data.auth === 'access') { location.href = '/cdn-cgi/access/logout'; return; }
-    needLogin = true;
-    render();
+  // Coming back to the app: fresh data, and if a newer release is online, load that (never under an open pop-up)
+  async function refreshOrReload() {
+    try { await refresh(); } catch (_) { return; }
+    if (sheet.open || !data.version || data.version === bootVersion) return;
+    let last = 0;
+    try { last = +sessionStorage.getItem('life_reload') || 0; sessionStorage.setItem('life_reload', Date.now()); } catch (_) { /* ignore */ }
+    if (Date.now() - last > 60000) location.reload(); // at most once a minute, so it can't loop
   }
 
   // Capture parsing lives in parse.js (shared with the server for Siri capture).
@@ -451,7 +443,7 @@ import * as TK from './tasks.js';
 
   function viewToday() {
     const now = new Date();
-    const sod = startOfDay(now), eod = plusDays(sod, 1), week = plusDays(sod, 7);
+    const sod = startOfDay(now), eod = plusDays(sod, 1);
     const open = data.items.filter((i) => i.status === 'open' && i.kind === 'task');
     const isNagging = (i) => i.due_at && isLate(i.due_at) && !!NAG_SHORT[i.nag]
       && !(i.snooze_until && Date.parse(i.snooze_until) > Date.now());
@@ -529,7 +521,7 @@ import * as TK from './tasks.js';
       }
       // Habits: today they're chips in Routines (not shown on later days)
       // Home: due this day (overdue ones are in Today's late block)
-      for (const { t, i } of homeTasks.filter((x) => x.i.due === D && x.i.k >= 0)) {
+      for (const { t } of homeTasks.filter((x) => x.i.due === D && x.i.k >= 0)) {
         out.push({ k: 'home', at: null, html: trow({ icon: 'home', cls: 'k-home', title: esc(t.name), meta: `Home · ${esc(t.room || '')}${t.est ? ` · ${esc(t.est)}` : ''}`,
           open: `data-act="home-open" data-id="${t.id}"`, done: { attrs: `data-act="home-done" data-id="${t.id}"`, label: `Done: ${t.name}` },
           later: isToday ? { attrs: `data-act="home-week" data-id="${t.id}"`, label: 'Next week' } : null }) });
@@ -1048,7 +1040,6 @@ import * as TK from './tasks.js';
   // Meal weeks run Sunday through Saturday; planning starts over each Sunday.
   const mealWeekDays = (offset = 0) => { const s0 = startOfDay(); s0.setDate(s0.getDate() - s0.getDay() + offset * 7);
     return Array.from({ length: 7 }, (_, i) => { const d = new Date(s0); d.setDate(d.getDate() + i); return d; }); };
-  const nightsLeftThisWeek = () => mealWeekDays(0).map(ymd).filter((d) => d >= todayYmd() && !mealFor(d)).length;
   const mealIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v8a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1.5-3 4-3 7s1 4 3 4"/></svg>';
 
   function viewMeals() {
@@ -1187,7 +1178,7 @@ import * as TK from './tasks.js';
       : [showSvc(d), d.prev && d.prev.date ? `last aired ${monthYear(d.prev.date)}` : 'no date yet'];
     return allRow({ when: d.next && d.next.date && st !== 'towatch' ? shortDate(epDay(d.next)) : '', icon: 'tv', cls: 'k-show', title: esc(t.title), meta: esc(meta.filter(Boolean).join(' · ')), open: `data-act="show-open" data-id="${t.id}"` });
   }
-  function showSections(type) {
+  function showSections() {
     const ss = showsAll().sort((a, b) => (((a.details || {}).next || {}).date || '9').localeCompare(((b.details || {}).next || {}).date || '9') || a.title.localeCompare(b.title));
     if (!ss.length) return '<div class="allclear">No shows yet. Tap + to add one.</div>';
     const last = ss.map((t) => (t.details || {}).checked_at).filter(Boolean).sort().pop();
@@ -1945,13 +1936,6 @@ import * as TK from './tasks.js';
     return rows || `<div class="allclear">Nothing matches “${esc(q)}”.</div>`;
   }
 
-  function untilText(iso) {
-    const mins = Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 60000));
-    if (mins < 60) return `${mins} min`;
-    const h = Math.floor(mins / 60), m = mins % 60;
-    return m ? `${h} hr ${m} min` : `${h} hr`;
-  }
-
   // All: every kind of task in one place, filtered by type (and by area for everyday tasks)
   // Lists opens to an index of these (like Reminders); each opens full screen. [key, name, icon, colour, what + adds]
   const ALL_TYPES = [['tasks', 'Tasks', 'check', 'k-task', 'task'], ['habits', 'Routines', 'repeat', 'k-habit', 'habit'], ['meds', 'Medications', 'pill', 'k-med', 'med'],
@@ -1965,7 +1949,7 @@ import * as TK from './tasks.js';
   function allSections(type) {
     const out = [];
     const want = (k) => type === k;
-    const section = (title, rows, empty) => (rows.length ? listCard(rows) : `<div class="allclear">${empty}</div>`); // headings come from the page title
+    const section = (_title, rows, empty) => (rows.length ? listCard(rows) : `<div class="allclear">${empty}</div>`); // headings come from the page title
     if (want('tasks')) {
       const open = data.items.filter((i) => i.status === 'open');
       const tasks = open.filter((i) => i.kind === 'task');
@@ -2006,7 +1990,7 @@ import * as TK from './tasks.js';
       const ds = (data.meals || []).filter((m) => m.date >= todayYmd()).sort((x, y) => x.date.localeCompare(y.date));
       out.push(section(`Dinners <span class="n">${ds.length}</span>`, ds.map((m) => allRow({ when: shortDate(m.date), icon: 'fork', cls: 'k-meal', title: esc(mealLine(m)), meta: m.notes ? esc(m.notes) : '', open: `data-act="meal-open" data-date="${m.date}"` })), type === 'dinners' ? 'No dinners planned. <button type="button" class="link" data-act="go-meals">Plan this week ›</button>' : null, { key: 'all-dinners' }));
     }
-    if (want('shows')) out.push(showSections(type));
+    if (want('shows')) out.push(showSections());
     return out.join('');
   }
 
@@ -2179,15 +2163,6 @@ import * as TK from './tasks.js';
         <button type="button" class="link" data-act="logout">Sign out on this device</button>
       </div>
     `;
-  }
-
-  function viewLogin() {
-    return `<form class="login" id="login">
-      <h1 style="margin:0">Life</h1>
-      <p>Enter the local development password (APP_TOKEN in .dev.vars).</p>
-      <label class="field"><span>Password</span><input type="password" name="token" autocomplete="current-password" required></label>
-      <button class="btn dark" type="submit">Open</button>
-    </form>`;
   }
 
   // ---------- Rewards (credit cards, credits, certificates, points) ----------
@@ -2678,13 +2653,11 @@ import * as TK from './tasks.js';
   }
 
   function render() {
-    if (needLogin) { dock.hidden = true; app.innerHTML = viewLogin(); return; }
     if (!loaded) { dock.hidden = true; app.innerHTML = '<p class="empty">Loading…</p>'; return; }
     const v = currentView();
     dock.hidden = v === 'display';
     document.body.classList.toggle('display-mode', v === 'display');
-    capForm.hidden = v === 'settings';
-    parsedEl.hidden = v === 'settings';
+    addBtn.hidden = v === 'settings';
     nav.querySelectorAll('a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${v === 'meals' || v === 'settings' ? 'today' : v === 'home' ? 'all' : v}` ? 'page' : 'false'));
     const focusId = document.activeElement && document.activeElement.id;
     const caret = document.activeElement && document.activeElement.selectionStart;
@@ -2717,7 +2690,7 @@ import * as TK from './tasks.js';
     const isBday = /\bbirthday\b/i.test(e.title) && data.settings.hide_cal_birthdays === '1';
     const fieldsFor = (key) => {
       const r = prefs[key] || {};
-      return { hide: r.hidden === 1, leave: r.leave === null || r.leave === undefined ? '' : String(r.leave), travel: r.travel_min ?? '', note: r.note || '' };
+      return { hide: r.hidden === 1, note: r.note || '' };
     };
     const startScope = prefs[e.one] ? 'one' : 'all';
     sheet.innerHTML = `<form method="dialog">
@@ -3179,13 +3152,7 @@ import * as TK from './tasks.js';
 
   // ---------- events ----------
 
-  capInput.addEventListener('input', () => {
-    const v = capInput.value.trim();
-    parsedEl.innerHTML = v ? parsedTags(parseCapture(v, data.people)) : '';
-  });
-
   // The + button opens an Add menu (the tab bar stays put): pick what to add, or type a quick task.
-  const capClose = () => { capForm.classList.add('collapsed'); capInput.value = ''; parsedEl.innerHTML = ''; capInput.blur(); };
   const ADD_KINDS = [['task', 'Task', 'check', 'k-task'], ['home', 'Home', 'home', 'k-home'], ['habit', 'Routine', 'repeat', 'k-habit'],
     ['med', 'Medication', 'pill', 'k-med'], ['person', 'Person', 'people', 'k-people'], ['credit', 'Credit', 'card', 'k-credit'],
     ['meal', 'Dinner', 'fork', 'k-meal'], ['trip', 'Trip', 'suitcase', 'k-trip'], ['show', 'TV show', 'tv', 'k-show']];
@@ -3251,24 +3218,7 @@ import * as TK from './tasks.js';
     });
     showSheet();
   }
-  capForm.querySelector('button').addEventListener('click', (e) => { e.preventDefault(); openAddMenu(); });
-  capInput.addEventListener('blur', () => setTimeout(() => {
-    if (document.activeElement !== capInput && !capInput.value.trim()) capClose();
-  }, 150));
-  capInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') capClose(); });
-
-  capForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const raw = capInput.value.trim();
-    if (!raw) { capClose(); return; }
-    const p = parseCapture(raw, data.people);
-    try {
-      const created = await api('/api/items', { body: { title: p.title, area: p.area, kind: p.kind, due_at: p.due ? p.due.toISOString() : null, nag: p.nag, repeat_rule: p.rule, person_id: p.person ? p.person.id : null } });
-      capClose();
-      await refresh();
-      toast('Added', async () => { await api(`/api/items/${created.id}`, { method: 'DELETE' }); refresh(); });
-    } catch (err) { toast(err.message); }
-  });
+  addBtn.querySelector('button').onclick = openAddMenu;
 
   app.addEventListener('input', (e) => {
     if (e.target.id === 'psearch') { ui.peopleQuery = e.target.value; render(); }
@@ -3279,22 +3229,8 @@ import * as TK from './tasks.js';
   app.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
-    if (form.id === 'login') {
-      token = new FormData(form).get('token');
-      try {
-        await refresh();
-        try { localStorage.setItem('life_token', token); } catch (_) { /* ignore */ }
-      } catch (err) { toast(err.message); }
-      return;
-    }
     if (form.id === 'wrap-form' || form.id === 'meal-form' || form.id === 'shared-cal-form' || form.id === 'settings-form') {
       if (document.activeElement && form.contains(document.activeElement)) document.activeElement.blur(); // blur fires change, which saves
-      return;
-    }
-    if (form.id === 'travel-form') {
-      await api('/api/settings', { method: 'PATCH', body: Object.fromEntries(new FormData(form)) });
-      toast('Saved');
-      await refresh();
     }
   });
 
@@ -3468,7 +3404,7 @@ import * as TK from './tasks.js';
       if (p) rwPatch(c, { snoozed: { ...(c.snoozed || {}), [b.id]: p.info.key } }).then(() => toast(`${b.name}: hidden until it resets`)).catch((err) => toast(err.message));
       return;
     }
-    if (act === 'item-tomorrow' || act === 'late-tomorrow') {
+    if (act === 'item-tomorrow') {
       const ids = act === 'item-tomorrow' ? [id] : el.dataset.ids.split(',').map(Number);
       const items = ids.map((x) => data.items.find((i) => i.id === x)).filter(Boolean);
       (async () => {
@@ -3513,7 +3449,7 @@ import * as TK from './tasks.js';
     }
     if (act === 'backup') {
       (async () => {
-        const res = await fetch('/api/backup', { headers: token ? { authorization: `Bearer ${token}` } : {} });
+        const res = await fetch('/api/backup');
         if (!res.ok) throw new Error("Couldn't make the backup");
         const blob = await res.blob();
         const name = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || 'life-backup.json';
@@ -3570,11 +3506,9 @@ import * as TK from './tasks.js';
         try { localStorage.setItem('life_collapsed', JSON.stringify([...collapsed])); } catch (_) { /* ignore */ }
         render();
       } else if (act === 'setup-hide') { try { localStorage.setItem('life_setup_hidden', '1'); } catch (_) { /* ignore */ } render(); }
-      else if (act === 'new-item') openTask({ kind: 'task', date: null });
       else if (act === 'jump') document.getElementById(el.dataset.to)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       else if (act === 'meal-open') openMeal(el.dataset.date);
       else if (act === 'show-open') openShow((data.tasks || []).find((x) => x.id === id));
-      else if (act === 'show-new') openShowSearch();
       else if (act === 'go-meals') location.hash = '#meals';
       else if (act === 'recent') openRecent();
       else if (act === 'meal-ate') await ateDinner(el.dataset.date);
@@ -3583,7 +3517,6 @@ import * as TK from './tasks.js';
       else if (act === 'home-open') openHomeTask(data.home_tasks.find((x) => x.id === id));
       else if (act === 'home-new') openHomeTask({});
       else if (act === 'home-view') { ui.homeView = el.dataset.v; render(); }
-      else if (act === 'home-room') { ui.homeRoom = el.dataset.v; render(); }
       else if (act === 'home-room-pick') openRoomPicker();
       else if (act === 'home-jump') {
         if (el.dataset.to === 'g-later' && isFolded('home-later', true)) { collapsed.add('+home-later'); try { localStorage.setItem('life_collapsed', JSON.stringify([...collapsed])); } catch (_) { /* ignore */ } }
@@ -3600,7 +3533,6 @@ import * as TK from './tasks.js';
         await refresh(); toast(`Marked ${plural(ids.length, 'task')} done`, undo);
       }
       else if (act === 'med-take') { for (const sl of el.dataset.slot.split(',')) await logMed(id, sl, 'taken', el.dataset.date || todayYmd()); }
-      else if (act === 'med-undo') { if (confirm('Undo this dose?')) await logMed(id, el.dataset.slot, 'undo'); }
       else if (act === 'med-open') { const t = taskById(id); if (!t) return;
         if (el.dataset.date && el.dataset.slot) { const key = TK.occKey(el.dataset.date, el.dataset.slot); openTask(t, { occ: { date: el.dataset.date, time: el.dataset.slot, key, log: taskLog(t).find((l) => l.occ === key) || null, late: true } }); }
         else openTask(t); }
@@ -3623,7 +3555,7 @@ import * as TK from './tasks.js';
       else if (act === 'palette') { window.lifeTheme.setPalette(el.dataset.v); data.settings.palette = el.dataset.v; render(); await api('/api/settings', { method: 'PATCH', body: { palette: el.dataset.v } }); }
       else if (act === 'test-push') { await api('/api/test-push', { body: {} }); toast('Sent. Check your phone.'); }
       else if (act === 'briefing') { if (el.disabled) return; el.disabled = true; setTimeout(() => { el.disabled = false; }, 10000); const r = await api('/api/run-cron', { body: { briefing: true } }); toast(r.briefing === 'sent' ? 'Briefing sent. Check your phone.' : `Briefing didn't send: ${r.briefing || 'unknown error'}`); }
-      else if (act === 'logout') logout();
+      else if (act === 'logout') location.href = '/cdn-cgi/access/logout'; // (Cloudflare Access is the sign-in)
     } catch (err) { oops(err); }
   });
 
@@ -3668,34 +3600,17 @@ import * as TK from './tasks.js';
     try { weatherAt = 0; await refresh(); } catch (_) { /* toast shown elsewhere */ }
     ptr.classList.remove('show'); ptr.style.transform = '';
   });
-  // iPhone keeps Life running in the background, so reopening it doesn't reload the page.
-  // When it comes back, check whether the app's files changed (by their ETag) and reload if so.
-  const APP_FILES = ['/app.js', '/style.css', '/tasks.js', '/home.js', '/meds.js', '/rewards.js', '/parse.js', '/theme.js', '/vcard.js'];
-  const appVersion = () => Promise.all(APP_FILES.map((u) => fetch(u, { method: 'HEAD', cache: 'no-store', redirect: 'manual' })
-    .then((r) => r.headers.get('etag') || '').catch(() => ''))).then((xs) => (xs.every(Boolean) ? xs.join('|') : ''));
-  let bootVersion = '', versionAt = 0;
-  appVersion().then((v) => { bootVersion = v; versionAt = Date.now(); });
-  async function newVersionReady() {
-    if (!bootVersion || Date.now() - versionAt < 60000) return false; // at most once a minute
-    versionAt = Date.now();
-    const v = await appVersion();
-    return !!v && v !== bootVersion;
-  }
-  document.addEventListener('visibilitychange', async () => {
-    if (document.hidden || !loaded) return;
-    if (!sheet.open && await newVersionReady()) { location.reload(); return; }
-    refresh().catch(() => {});
-  });
-
-  // The hub never goes to the background: tick the clock each minute and reload data every 5.
+  // iPhone keeps Life running in the background, so reopening it doesn't reload the page: see refreshOrReload.
   let displayTicks = 0;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && loaded) refreshOrReload(); });
+  // The hub never goes to the background: tick the clock each minute and reload data every 5.
   setInterval(() => {
     if (currentView() !== 'display' || sheet.open || !loaded) return;
-    if (++displayTicks % 5 === 0) refresh().catch(() => {}); else render();
+    if (++displayTicks % 5 === 0) refreshOrReload(); else render();
   }, 60000);
 
   render();
-  refresh().then(loadPushState).catch((err) => { if (!needLogin) toast(err.message); });
+  refresh().then(loadPushState).catch((err) => toast(err.message));
   if (pushSupported()) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open) location.href = e.data.open; });

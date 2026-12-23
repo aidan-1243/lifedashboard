@@ -2,7 +2,7 @@
 // the morning briefing as Life's own notifications (Web Push).
 
 import { parseCapture } from '../public/parse.js';
-import { parseVcards, birthdayEventPerson } from '../public/vcard.js';
+import { birthdayEventPerson } from '../public/vcard.js';
 import { homeDue, daysToMonthEnd, FREQS as HOME_FREQS } from '../public/home.js';
 import { sendWebPush } from './webpush.js';
 import * as RW from '../public/rewards.js';
@@ -20,7 +20,7 @@ function eventPref(e, prefs, s) {
   const all = prefs[k.all] || {}, one = prefs[k.one] || {};
   const val = (f) => (one[f] !== null && one[f] !== undefined ? one[f] : all[f] !== null && all[f] !== undefined ? all[f] : null);
   const autoHide = s && s.hide_cal_birthdays === '1' && /\bbirthday\b/i.test(e.title);
-  return { hidden: val('hidden') === 1 || (autoHide && val('hidden') !== 0), leave: val('leave'), travel_min: val('travel_min'), note: val('note') };
+  return { hidden: val('hidden') === 1 || (autoHide && val('hidden') !== 0), note: val('note') };
 }
 // Each person's event settings: user 1 keeps plain keys, others are stored as "u<id>|<key>".
 const prefKey = (uid, key) => (uid === 1 ? key : `u${uid}|${key}`);
@@ -33,11 +33,6 @@ async function eventPrefRows(env, uid) {
 async function loadEventPrefs(env, uid = 1) {
   return Object.fromEntries((await eventPrefRows(env, uid)).map((r) => [r.key, r]));
 }
-// Lockout: this many failed passwords (or bad button links) from one IP address
-// within the window blocks that address until the window passes.
-const MAX_FAILURES = 10;
-const FAILURE_WINDOW_MIN = 15;
-
 const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
@@ -64,12 +59,7 @@ export default {
 async function route(req, env, ctx) {
   const url = new URL(req.url);
   try {
-    const guarded = url.pathname.startsWith('/api/');
-    const ip = req.headers.get('cf-connecting-ip') || 'local';
-    if (guarded && (await recentFailures(env, ip)) >= MAX_FAILURES) {
-      return json({ error: `Too many wrong attempts. Try again in ${FAILURE_WINDOW_MIN} minutes.` }, 429);
-    }
-    // Everything except notification buttons must have passed the Cloudflare Access gate.
+    // Everything must have passed the Cloudflare Access gate.
     const who = await verifyAccess(req, env);
     if (!who) return new Response('Forbidden', { status: 403 });
     // A service token (your Shortcuts) has no email: it may only send calendar events or add a capture.
@@ -78,10 +68,6 @@ async function route(req, env, ctx) {
       return new Response('Forbidden', { status: 403 });
     }
     if (url.pathname.startsWith('/api/')) {
-      if (!authorized(req, env)) {
-        await recordFailure(env, ip);
-        return json({ error: 'unauthorized' }, 401);
-      }
       const uid = await userFor(req, env, who);
       if (!uid) return json({ error: "This sign-in isn't set up in Life yet." }, 403);
       const res = await handleApi(req, env, url, ctx, uid);
@@ -107,7 +93,7 @@ async function route(req, env, ctx) {
 // ---------- Cloudflare Access check ----------
 // Access adds a signed token (Cf-Access-Jwt-Assertion) to every request it lets
 // through. Verifying it here means a request that somehow skipped the gate is
-// still refused. Skipped when ACCESS_AUD is empty (local development).
+// still refused. The test copy on this Mac has no gate (see isTestCopy).
 
 let accessKeys = { at: 0, keys: {} };
 
@@ -125,10 +111,14 @@ async function accessKey(env, kid) {
   return accessKeys.keys[kid];
 }
 
+// LOCAL_DEV=1 lives only in .dev.vars (never deployed), and only counts for requests to this computer itself.
+const isTestCopy = (req, env) => !env.ACCESS_AUD && env.LOCAL_DEV === '1' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(req.url).hostname);
+
 // Returns the verified token payload ({email} for you, {common_name} for a
-// service token), 'local' in local development, or null if not verified.
+// service token), 'local' for the test copy, or null if not verified.
 async function verifyAccess(req, env) {
-  if (!env.ACCESS_AUD) return 'local';
+  if (isTestCopy(req, env)) return 'local';
+  if (!env.ACCESS_AUD) return null; // never open without the gate
   const jwt = req.headers.get('cf-access-jwt-assertion') || '';
   const [h, p, s] = jwt.split('.');
   if (!h || !p || !s) return null;
@@ -145,17 +135,6 @@ async function verifyAccess(req, env) {
     return null;
   }
 }
-
-async function recentFailures(env, ip) {
-  const since = new Date(Date.now() - FAILURE_WINDOW_MIN * 60000).toISOString();
-  const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_failures WHERE ip = ? AND at > ?').bind(ip, since).first();
-  return row ? row.n : 0;
-}
-
-async function recordFailure(env, ip) {
-  await env.DB.prepare('INSERT INTO auth_failures (ip, at) VALUES (?, ?)').bind(ip, new Date().toISOString()).run();
-}
-
 
 // ---------- people using the app ----------
 // Who is asking: the Access sign-in email, a person's own Shortcut service token,
@@ -194,22 +173,6 @@ const notYours = () => json({ error: 'not found' }, 404);
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
-}
-
-function authorized(req, env) {
-  // Online, the Cloudflare Access gate (verified in route()) is the sign-in.
-  // The password check only applies to local development.
-  if (env.ACCESS_AUD) return true;
-  // Test copy on this Mac: LOCAL_DEV=1 lives only in .dev.vars (never deployed), and it
-  // only applies to requests addressed to this computer itself.
-  if (env.LOCAL_DEV === '1' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(req.url).hostname)) return true;
-  const token = env.APP_TOKEN || '';
-  if (!token) return false;
-  const got = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  if (got.length !== token.length) return false;
-  let diff = 0;
-  for (let i = 0; i < token.length; i++) diff |= got.charCodeAt(i) ^ token.charCodeAt(i);
-  return diff === 0;
 }
 
 const nowIso = () => new Date().toISOString();
@@ -461,6 +424,24 @@ async function openTodos(env, uid, local, tz, mode = 'mine') {
 
 // ---------- API ----------
 
+// Reads asked for at the same moment travel to the database together, as one trip instead of one each.
+// (Every trip crosses the country, so this is most of the time it takes to open the app.) Reads only.
+function oneTrip(env) {
+  let waiting = null;
+  const ask = (st) => new Promise((ok, fail) => {
+    if (!waiting) {
+      waiting = [];
+      queueMicrotask(async () => {
+        const all = waiting; waiting = null;
+        try { const out = await env.DB.batch(all.map((x) => x.st)); all.forEach((x, i) => x.ok(out[i])); } catch (err) { all.forEach((x) => x.fail(err)); }
+      });
+    }
+    waiting.push({ st, ok, fail });
+  });
+  const wrap = (st) => ({ bind: (...a) => wrap(st.bind(...a)), all: () => ask(st), first: () => ask(st).then((r) => r.results[0] || null) });
+  return { ...env, DB: { prepare: (sql) => wrap(env.DB.prepare(sql)) } };
+}
+
 async function handleApi(req, env, url, ctx, uid) {
   const path = url.pathname.replace(/\/$/, '');
   const method = req.method;
@@ -471,8 +452,10 @@ async function handleApi(req, env, url, ctx, uid) {
   }
 
   if (path === '/api/state' && method === 'GET') {
+    const version = (env.CF_VERSION_METADATA || {}).id || ''; // which release this is: the app reloads itself when it changes
+    env = oneTrip(env);
     const homeP = loadHome(env);
-    const [people, events, trips, documents, eventPrefs, gifts, personDates, homeTasks, homeLog, meals, mealTitles, settings] = await Promise.all([
+    const [people, events, trips, documents, eventPrefs, gifts, personDates, homeTasks, homeLog, meals, mealTitles, settings, users, rewards, tasks, devices] = await Promise.all([
       env.DB.prepare('SELECT * FROM people WHERE user_id = ? ORDER BY name COLLATE NOCASE').bind(uid).all(),
       visibleEvents(env, uid).then((results) => ({ results })),
       env.DB.prepare("SELECT * FROM trips WHERE COALESCE(end_date, start_date) >= date('now', '-1 day') ORDER BY start_date").all(),
@@ -487,36 +470,34 @@ async function handleApi(req, env, url, ctx, uid) {
         FROM (SELECT date, CASE WHEN json_valid(details) THEN details END AS details FROM tasks WHERE kind = 'meal' AND archived = 0)
         WHERE json_extract(details, '$.mkind') = 'cook' AND json_extract(details, '$.name') IS NOT NULL
         GROUP BY lower(json_extract(details, '$.name')) ORDER BY last DESC LIMIT 40`).all(),
-      getSettings(env, uid),
+      getSettings(env, uid), listUsers(env), loadRewards(env), loadTasks(env, uid),
+      env.DB.prepare('SELECT device, created_at, last_ok_at, last_error, endpoint FROM push_subs WHERE user_id = ?').bind(uid).all(),
     ]);
     delete settings.weather_cache;
-    const users = await listUsers(env);
     const meRow = users.find((u) => u.id === uid) || { id: uid };
     const me = { id: uid, name: meRow.name };
     const prefs = Object.fromEntries(eventPrefs.results.map((r) => [r.key, r]));
     const evs = events.results.map((e) => ({ ...e, ...eventKeys(e), pref: eventPref(e, prefs, settings) }));
     return json({ people: people.results, events: evs, event_prefs: eventPrefs.results, trips: trips.results, documents: documents.results,
-      gifts: gifts.results, person_dates: personDates.results, home_tasks: homeTasks.results, home_log: homeLog.results, meals: meals.results, meal_titles: mealTitles.results, settings, tz: env.TZ || 'America/Chicago', auth: env.ACCESS_AUD ? 'access' : 'password',
-      me, users: users.map((u) => ({ id: u.id, name: u.name })), rewards: await loadRewards(env), ...(await loadTasks(env, uid)),
-      push: { public_key: env.VAPID_PUBLIC || '', devices: (await env.DB.prepare('SELECT device, created_at, last_ok_at, last_error, endpoint FROM push_subs WHERE user_id = ?').bind(uid).all()).results } });
+      gifts: gifts.results, person_dates: personDates.results, home_tasks: homeTasks.results, home_log: homeLog.results, meals: meals.results, meal_titles: mealTitles.results, settings, tz: env.TZ || 'America/Chicago',
+      me, users, rewards, ...tasks, version, push: { public_key: env.VAPID_PUBLIC || '', devices: devices.results } });
   }
 
   // Your settings for a calendar event (or all events with that title)
   if (path === '/api/event-prefs' && method === 'POST') {
     const key = String((body && body.key) || '');
     if (!/^(one|all):/.test(key) || key.length > 400) return json({ error: 'bad key' }, 400);
-    const num = (v, lo, hi) => (v === null || v === undefined || v === '' ? null : Math.min(hi, Math.max(lo, Math.round(+v))));
     const row = {
-      hidden: num(body.hidden, 0, 1), leave: num(body.leave, 0, 1), travel_min: num(body.travel_min, 0, 600),
+      hidden: body.hidden === null || body.hidden === undefined || body.hidden === '' ? null : +body.hidden ? 1 : 0,
       note: body.note ? String(body.note).slice(0, 500) : null, label: body.label ? String(body.label).slice(0, 200) : null,
     };
-    if (row.hidden === null && row.leave === null && row.travel_min === null && !row.note) {
+    if (row.hidden === null && !row.note) {
       await env.DB.prepare('DELETE FROM event_prefs WHERE key = ?').bind(prefKey(uid, key)).run();
       return json({ ok: true, cleared: true });
     }
-    await env.DB.prepare(`INSERT INTO event_prefs (key, hidden, leave, travel_min, note, label) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET hidden = excluded.hidden, leave = excluded.leave, travel_min = excluded.travel_min, note = excluded.note, label = excluded.label`)
-      .bind(prefKey(uid, key), row.hidden, row.leave, row.travel_min, row.note, row.label).run();
+    await env.DB.prepare(`INSERT INTO event_prefs (key, hidden, note, label) VALUES (?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET hidden = excluded.hidden, note = excluded.note, label = excluded.label`)
+      .bind(prefKey(uid, key), row.hidden, row.note, row.label).run();
     return json({ ok: true });
   }
 
@@ -757,7 +738,6 @@ async function handleApi(req, env, url, ctx, uid) {
   }
 
   // Imports and syncs
-  if (path === '/api/import/vcard' && method === 'POST') return json(await importVcards(env, await req.text(), uid));
   if (path === '/api/import/contacts' && method === 'POST') { const r = await importContacts(env, body && body.contacts, uid); await syncPeopleTasks(env, uid); return json(r); }
   if (path === '/api/events/sync' && method === 'POST') {
     let events;
@@ -772,7 +752,7 @@ async function handleApi(req, env, url, ctx, uid) {
 
   // Settings and testing
   if (path === '/api/settings' && method === 'PATCH') {
-    for (const k of ['quiet_start', 'quiet_end', 'briefing_hour', 'name', 'default_travel', 'hide_cal_birthdays', 'wrap_hour', 'meal_plan_hour', 'palette']) if (k in body) await setSetting(env, k, String(body[k]).slice(0, 60), uid);
+    for (const k of ['quiet_start', 'quiet_end', 'briefing_hour', 'hide_cal_birthdays', 'wrap_hour', 'meal_plan_hour', 'palette']) if (k in body) await setSetting(env, k, String(body[k]).slice(0, 60), uid);
     // Hourly birthday reminders, by circle (replaces the per-person switch)
     if ('bday_hourly' in body && Object.hasOwn(BDAY_HOURLY, body.bday_hourly)) { await setSetting(env, 'bday_hourly', body.bday_hourly, uid); await syncPeopleTasks(env, uid); }
     if ('shared_calendar' in body) { await setSetting(env, 'shared_calendar', String(body.shared_calendar).slice(0, 500), uid); await reshareEvents(env); }
@@ -1032,7 +1012,7 @@ async function saveDocument(env, id, body, uid = 1) {
 // ---------- calendar sync (from an Apple Shortcut) ----------
 
 // Text form, one event per line: start|end|allDay|title   (ISO 8601 dates; allDay = yes/no)
-// Optional extra fields, for leave-by alerts: start|end|allDay|title|location|travelMinutes
+// Optional extra fields: start|end|allDay|title|location, and an old travel time at the end, which is ignored
 function parseEventLines(text) {
   // A new event starts only on a line beginning with a date, so multi-line
   // locations ("Clinic\n123 Main St") stay with their event.
@@ -1041,13 +1021,13 @@ function parseEventLines(text) {
     // Optional last field "cal:<calendar name>" says which calendar the event is on.
     const calendar = parts.length > 4 && /^cal:/i.test(parts[parts.length - 1]) ? parts.pop().slice(4).trim() : null;
     const [start, end, allDay] = parts;
-    let rest = parts.slice(3), location = null, travel = null;
+    let rest = parts.slice(3), location = null;
     // With "cal:" the Shortcut always sends title|location, so the location is the last piece and
     // any bars before it belong to the title ("Flight 1 of 2 | DL123").
     if (calendar && rest.length >= 2) location = rest.pop();
-    else if (rest.length >= 3 && /^\d*(\.\d+)?$/.test(rest[rest.length - 1])) { travel = rest.pop(); location = rest.pop(); }
+    else if (rest.length >= 3 && /^\d*(\.\d+)?$/.test(rest[rest.length - 1])) { rest.pop(); location = rest.pop(); }
     else if (rest.length === 2) location = rest.pop();
-    return { start, end: end || '', allDay: /^(yes|true|1)$/i.test(allDay || ''), title: rest.join(' | '), location: location || null, travelMinutes: travel, calendar };
+    return { start, end: end || '', allDay: /^(yes|true|1)$/i.test(allDay || ''), title: rest.join(' | '), location: location || null, calendar };
   });
 }
 
@@ -1059,7 +1039,6 @@ async function syncEvents(env, events, uid = 1) {
     .map((e) => ({
       title: e.title || '(untitled)', start: Date.parse(e.start), end: e.end ? Date.parse(e.end) : NaN, allDay: !!e.allDay,
       location: e.location ? String(e.location).slice(0, 200) : null,
-      travel: e.travelMinutes !== null && e.travelMinutes !== undefined && e.travelMinutes !== '' && Number.isFinite(+e.travelMinutes) ? Math.round(+e.travelMinutes) : null,
       calendar: e.calendar ? String(e.calendar).slice(0, 100) : null,
     }))
     .filter((e) => !isNaN(e.start));
@@ -1069,8 +1048,8 @@ async function syncEvents(env, events, uid = 1) {
   const stmts = [env.DB.prepare('DELETE FROM events WHERE user_id = ?').bind(uid)];
   for (const e of rows) {
     const shared = isSharedCal(sharedList, e.calendar) ? 1 : 0;
-    stmts.push(env.DB.prepare('INSERT INTO events (title, start_at, end_at, all_day, location, travel_min, user_id, calendar, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(e.title, new Date(e.start).toISOString(), isNaN(e.end) ? null : new Date(e.end).toISOString(), e.allDay ? 1 : 0, e.location, e.travel, uid, e.calendar, shared));
+    stmts.push(env.DB.prepare('INSERT INTO events (title, start_at, end_at, all_day, location, user_id, calendar, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(e.title, new Date(e.start).toISOString(), isNaN(e.end) ? null : new Date(e.end).toISOString(), e.allDay ? 1 : 0, e.location, uid, e.calendar, shared));
   }
   await env.DB.batch(stmts);
   await setSetting(env, 'events_synced_at', nowIso(), uid);
@@ -1198,10 +1177,6 @@ async function importContacts(env, contacts, uid = 1) {
   return { ok: true, imported: list.length, withBirthday: list.filter((c) => date(c.birthday)).length, withDates: withDates.length };
 }
 
-async function importVcards(env, text, uid = 1) {
-  return importContacts(env, parseVcards(text), uid);
-}
-
 // ---------- push (Life's own notifications) ----------
 
 // Send to every phone / browser where this person turned on notifications (Settings).
@@ -1244,7 +1219,6 @@ async function runCron(env, { force = false, only = null } = {}) {
   const tz = env.TZ || 'America/Chicago';
   const now = new Date();
   const local = localParts(now, tz);
-  await env.DB.prepare("DELETE FROM auth_failures WHERE at < ?").bind(new Date(Date.now() - 86400000).toISOString()).run();
   const users = (await listUsers(env)).filter((u) => !only || u.id === only);
   const report = { people: {} };
   for (const u of users) {
@@ -1385,15 +1359,17 @@ async function loadMeals(env, fromSql, toSql) {
 // ---------- Home tasks, stored as tasks ----------
 // The Home screens and due rules (public/home.js) use the old home_tasks / home_log shape.
 async function loadHome(env) {
-  const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE kind = 'home' AND archived = 0").all();
+  const [{ results }, { results: logs }] = await Promise.all([
+    env.DB.prepare("SELECT * FROM tasks WHERE kind = 'home' AND archived = 0").all(),
+    env.DB.prepare(`SELECT l.id, l.task_id, l.occ AS date, CASE WHEN l.status = 'skipped' THEN 1 ELSE 0 END AS skipped
+      FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.kind = 'home' ORDER BY l.occ DESC`).all(),
+  ]);
   const tasks = results.map((r) => {
     const d = readJson(r.details) || {};
     return { id: r.id, lib_key: d.lib_key || null, name: r.title, room: d.room || null, type: d.type || null, freq: d.freq || 'Annual', months: d.months || '*',
       who: d.who || null, est: d.est || null, first_due: d.first_due || null, notes: d.notes || null, snooze_until: d.snooze || null, hidden: r.archived,
       remind: r.nag ? r.nag_mode : 'none', remind_time: r.nag_time, remind_dow: r.nag_dow, dow: d.dow ?? null, remind_end: d.remind_end || null, remind_dom: d.remind_dom ?? null, remind_to: r.remind_to ?? 0 };
   });
-  const { results: logs } = await env.DB.prepare(`SELECT l.id, l.task_id, l.occ AS date, CASE WHEN l.status = 'skipped' THEN 1 ELSE 0 END AS skipped
-    FROM task_log l JOIN tasks t ON t.id = l.task_id WHERE t.kind = 'home' ORDER BY l.occ DESC`).all();
   const last = {};
   for (const l of logs) if (!last[l.task_id]) last[l.task_id] = l.date;
   return { tasks, logs, last };
@@ -1547,12 +1523,13 @@ function readJson(s) {
 }
 const taskOut = (t) => (t ? { ...t, details: readJson(t.details), custom: readJson(t.custom) } : t);
 async function loadTasks(env, uid) {
-  const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE archived = 0 AND (user_id = ? OR shared = 1) ORDER BY sort, id').bind(uid).all();
-  const ids = results.map((t) => t.id);
   // (A join, not one ? per task: the database allows at most 100 bound values per query.)
   // Everyday tasks keep all their history: without its check-off, an old finished one would come back.
-  const logs = ids.length ? (await env.DB.prepare(`SELECT l.id, l.task_id, l.occ, l.status, l.amount, l.at, l.how, l.who FROM task_log l JOIN tasks t ON t.id = l.task_id
-    WHERE t.archived = 0 AND (t.user_id = ? OR t.shared = 1) AND (t.kind = 'task' OR l.occ >= date('now', '-750 days'))`).bind(uid).all()).results : [];
+  const [{ results }, { results: logs }] = await Promise.all([
+    env.DB.prepare('SELECT * FROM tasks WHERE archived = 0 AND (user_id = ? OR shared = 1) ORDER BY sort, id').bind(uid).all(),
+    env.DB.prepare(`SELECT l.id, l.task_id, l.occ, l.status, l.amount, l.at, l.how, l.who FROM task_log l JOIN tasks t ON t.id = l.task_id
+    WHERE t.archived = 0 AND (t.user_id = ? OR t.shared = 1) AND (t.kind = 'task' OR l.occ >= date('now', '-750 days'))`).bind(uid).all(),
+  ]);
   return { tasks: results.map(taskOut), task_log: logs };
 }
 
@@ -1836,7 +1813,6 @@ async function sendShowReminders(env, local, quiet, now, uid) {
 
 async function ensurePeopleReminders(env, tz, local, uid = 1) {
   const due = zonedToUtc(local.y, local.m, local.d, 9, 0, tz).toISOString();
-  const stmts = [];
   // Two weeks before a family / close friend's birthday: "Pick a gift", daily until done.
   const { results: circle } = await env.DB.prepare("SELECT id, name, birthday FROM people WHERE user_id = ? AND circle IN ('family','close') AND birthday IS NOT NULL").bind(uid).all();
   for (const p of circle) {
@@ -1848,7 +1824,6 @@ async function ensurePeopleReminders(env, tz, local, uid = 1) {
       notes: ideas.length ? `Ideas: ${ideas.join(' · ')}` : 'No gift ideas saved yet. Add some on their page.' }, uid);
   }
   // (Important dates are tasks now.)
-  if (stmts.length) await env.DB.batch(stmts);
 }
 
 // ---------- evening wrap-up ----------

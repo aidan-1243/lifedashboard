@@ -3,6 +3,7 @@
 import { test, mock, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeApp } from './helpers.mjs';
+import worker from '../src/worker.js';
 import { todoOcc } from '../public/tasks.js';
 
 const TUESDAY_10AM = Date.parse('2026-12-22T16:00:00Z'); // 10am in Chicago
@@ -308,4 +309,28 @@ test('reminders say how late something is the same way the app does', async () =
   assert.match(said['At eight'], /2 hours late/);
   assert.match(said.Sunday, /2 days late/);
   assert.match(said.Filter, /1 day late/);
+});
+
+test('opening the app takes one trip to the database, and says which release is online', async () => {
+  const app = makeApp({ CF_VERSION_METADATA: { id: 'release-1' } });
+  await newTask(app, { title: 'Trash', date: '2026-12-22' });
+  const { batch, prepare } = app.env.DB;
+  let trips = 0;
+  app.env.DB.batch = (list) => { trips++; return batch(list); };
+  app.env.DB.prepare = (sql) => { const wrap = (st) => ({ ...st, bind: (...a) => wrap(st.bind(...a)), all: () => { trips++; return st.all(); }, first: () => { trips++; return st.first(); } }); return wrap(prepare(sql)); };
+  const { body } = await app.call('GET', '/api/state');
+  assert.equal(trips, 2, 'one to see who is asking, one for everything else');
+  assert.equal(body.version, 'release-1');
+  assert.equal(body.tasks[0].title, 'Trash');
+  assert.equal(body.me.name, 'Aidan');
+});
+
+test('without the Cloudflare sign-in, only the test copy on this computer opens', async () => {
+  const get = async (env, url, headers = {}) => (await worker.fetch(new Request(url, { headers }), { ...makeApp().env, ...env, ASSETS: { fetch: () => new Response('page') } }, { waitUntil() {} })).status;
+  assert.equal(await get({}, 'http://localhost/api/state'), 200);
+  assert.equal(await get({}, 'https://life.example/api/state'), 403, 'LOCAL_DEV only counts on this computer');
+  assert.equal(await get({ LOCAL_DEV: '' }, 'http://localhost/api/state'), 403);
+  assert.equal(await get({ LOCAL_DEV: '', APP_TOKEN: 'x' }, 'http://localhost/api/state', { authorization: 'Bearer x' }), 403, 'the old password opens nothing');
+  assert.equal(await get({ ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'team.example' }, 'http://localhost/api/state'), 403, 'online settings always need the gate');
+  assert.equal(await get({ ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'team.example' }, 'https://life.example/'), 403, 'pages too');
 });

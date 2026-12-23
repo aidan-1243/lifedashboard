@@ -16,6 +16,10 @@ binding = "DB"
 database_name = "life-dashboard"
 database_id = "245c5634-bab5-466b-851e-7592ad052514"
 
+# Tells the server which release it is, so open apps notice a new one and reload
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 # Runs every 15 minutes: sends nags, the morning briefing, etc.
 [triggers]
 crons = ["*/15 * * * *"]
@@ -33,9 +37,8 @@ VAPID_PUBLIC = "BGuA1tg9XE5pTQWui9kKHWJoJIQJROmto7x37LWcgDTwTNnpZcKN_-v61uyPT_ib
 ACCESS_AUD = "e171cb05241f7b07be71f1c03567266ba8b8877b4dbc76f89da446f1b4687779"
 
 # Secrets (never put these in this file):
-#   APP_TOKEN  - your password for the app and for Shortcuts
 #   VAPID_PRIVATE_JWK - private half of the Web Push key pair (Life's own notifications)
-# Local dev: put them in .dev.vars. Production: `npx wrangler secret put APP_TOKEN`.
+# Local dev: put them in .dev.vars. Production: `npx wrangler secret put VAPID_PRIVATE_JWK`.
 
 [dev]
 ip = "localhost"   # the test copy is reachable only from this Mac

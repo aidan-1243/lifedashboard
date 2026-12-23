@@ -77,7 +77,7 @@ Almost everything is a row in **tasks**; each done/skip is a row in **task_log**
    and use `TK.addDays` (`plusDays` for Date objects), never + 24 hours: two days a year are 23 or 25 hours long. `ymd()` in home.js is UTC; in app.js and rewards.js it is local.
 9. Birthdays may have no year: `--MM-DD` in people, stored as year 2000 on the task. Work out ages from the person, not the task.
 10. Every change returns fresh data (`x-want-state` → `_state`), which `refresh()` uses. After any `api()` change call `refresh()`.
-11. The app reloads itself when a file in `APP_FILES` (app.js) changes. **Add new public files to that list**, or phones keep old code.
+11. The app reloads itself when a new release is online: `/api/state` carries the release id, `refreshOrReload()` compares it. Nothing to list.
 12. Escape anything typed by a person with `esc()` before putting it in HTML. No inline scripts or outside files (CSP).
 13. A reminder is recorded (`task_nags` / `home_nags`) only after `push()` succeeds, so failures retry. Keep that order.
     A push `tag` makes a new notification replace the old one: don't change it when rewording.
@@ -88,8 +88,10 @@ Almost everything is a row in **tasks**; each done/skip is a row in **task_log**
 17. One list in Lists has its own address (`#all/meds`, read by `openList()`), so the phone's back gesture works. Don't keep the open list in `ui`.
 18. A pop-up that can change while open sets `sheet.redraw` after `showSheet()`, so Undo in a message refreshes it too.
 19. Lateness is worded by `lateText`/`daysLate` in the app and `whenText` on the server: keep them the same ("3 days late", never "overdue").
-20. Not used any more: leave-by alerts, ntfy, `contact_log` (backup only), `data/home-import.sql`, `scripts/items-to-tasks.py`.
-    The password screen is for local development; online, Cloudflare Access is the sign-in.
+20. `/api/state` reads through `oneTrip(env)`: every read started at the same moment goes to the database as one request. An `await`
+    between two reads there costs another trip (a test counts them). `theme.js` asks for the first state before app.js has loaded.
+21. Cloudflare Access is the only sign-in. Without it only the test copy opens (`isTestCopy`: LOCAL_DEV=1 at localhost).
+22. Still in the live database but not used: `contact_log` (backup), `auth_failures`, `events.travel_min`, `event_prefs.leave`/`travel_min`.
 
 ## Look and wording (the owner's choices)
 - Text buttons are small pills (`class="link"`), never underlined. Each kind of icon has its own soft color (`.k-<kind>`).
@@ -97,11 +99,10 @@ Almost everything is a row in **tasks**; each done/skip is a row in **task_log**
   Delete is bottom left, Edit top right. Removing something small offers Undo; bigger deletes ask first.
 
 ## Database
-- `schema.sql` alone is **not** the live database. It holds old tables that migrations later drop, and misses
-  `people.circle`. Never run it on the live database: it brings the dropped tables back.
-- A fresh copy = schema.sql + `ALTER TABLE people ADD COLUMN circle TEXT` + migrations sorted by name **without** `.sql`
-  (`tests/helpers.mjs` does this).
-- New change: add `migrations/YYYY-MM-DD-what.sql`, run `npm test`, ask the owner before running it on the live database.
+- `schema.sql` is the database exactly as it is online (compared 2026-12-22). A new copy is that one file, and the tests use it.
+- To change it: add `migrations/YYYY-MM-DD-what.sql` **and** make the same change in `schema.sql`. Run `npm test`, then ask
+  the owner before running the migration on the live database.
+- `migrations/archive/` is history: already run, never run again.
 
 ## Where to change common things
 | Change | Places |

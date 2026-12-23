@@ -18,7 +18,7 @@ export PATH=$HOME/.local/node/bin:$PATH && cd ~/Documents/Claude/life-dashboard
 npx wrangler dev --test-scheduled
 ```
 
-Open http://localhost:8787. The local password is the `APP_TOKEN` line in `.dev.vars`.
+Open http://localhost:8787. It opens without signing in, because `.dev.vars` has `LOCAL_DEV=1`.
 The local database holds test data only.
 
 ## 2. Get notifications on your iPhone
@@ -39,7 +39,7 @@ npm run check
 - Don't run `wrangler deploy` by hand: it puts whatever is on this Mac online, finished or not.
 - Changes to the database (files in `migrations/`) don't ship with a push. Each is run once, by hand,
   before the push that needs it.
-- Signing in uses an email code from Cloudflare, not a password. (`APP_TOKEN` is only for the copy on this Mac.)
+- Signing in uses an email code from Cloudflare, not a password.
 - On a new phone: open the app's address in Safari, sign in with the email code, then
   **Share › Add to Home Screen**.
 
