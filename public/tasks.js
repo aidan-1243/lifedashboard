@@ -174,3 +174,33 @@ function scheduledOcc(t, logs, today) {
   }
   return null;
 }
+
+// ---------- checklists on everyday tasks ----------
+// details.checklist = [{ id: 'c1', text, group?, done? }]. Typed as text, one item per line; a line ending in a colon
+// ("Safe:") starts a group. An item whose words didn't change keeps its id and its tick.
+export const CHECKLIST_MAX = 200;
+export function parseChecklist(text, old = []) {
+  const prev = Array.isArray(old) ? old : [];
+  let next = prev.reduce((n, c) => Math.max(n, +String(c.id || '').slice(1) || 0), 0);
+  const used = new Set(), out = [];
+  let group = null;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim().replace(/^([-•*]|\[[ xX]?\])\s+/, '').trim().slice(0, 200);
+    if (!line) continue;
+    if (line.endsWith(':')) { group = line.slice(0, -1).trim().slice(0, 80) || null; continue; }
+    const was = prev.find((c) => c.text === line && !used.has(c.id));
+    if (was) used.add(was.id);
+    out.push({ id: was ? was.id : `c${++next}`, text: line, ...(group ? { group } : {}), ...(was && was.done ? { done: 1 } : {}) });
+  }
+  return out.slice(0, CHECKLIST_MAX);
+}
+export function checklistText(list = []) {
+  const lines = [];
+  let group = null;
+  for (const c of list || []) {
+    if ((c.group || null) !== group) { group = c.group || null; if (lines.length) lines.push(''); if (group) lines.push(`${group}:`); }
+    lines.push(c.text);
+  }
+  return lines.join('\n');
+}
+export const checklistCount = (list) => ({ done: (list || []).filter((c) => c.done).length, total: (list || []).length });

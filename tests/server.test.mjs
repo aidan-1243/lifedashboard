@@ -334,3 +334,17 @@ test('without the Cloudflare sign-in, only the test copy on this computer opens'
   assert.equal(await get({ ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'team.example' }, 'http://localhost/api/state'), 403, 'online settings always need the gate');
   assert.equal(await get({ ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'team.example' }, 'https://life.example/'), 403, 'pages too');
 });
+
+test('a checklist tick saves only that item, so two people ticking at once keep both ticks', async () => {
+  const app = makeApp();
+  app.db.exec("INSERT OR IGNORE INTO users (id, name) VALUES (2, 'Sam')");
+  const id = await newTask(app, { title: 'Documents', shared: 1, details: { notes: 'in the safe', checklist: [{ id: 'c1', text: 'Passports' }, { id: 'c2', text: 'Will' }, { id: 'c3', text: 'Cash' }] } });
+  assert.equal((await app.call('POST', `/api/tasks/${id}/check`, { item: 'c1', done: 1 })).status, 200);
+  assert.equal((await app.call('POST', `/api/tasks/${id}/check`, { item: 'c3', done: 1 }, 2)).status, 200);
+  assert.deepEqual(app.task(id).details, { notes: 'in the safe', checklist: [{ id: 'c1', text: 'Passports', done: 1 }, { id: 'c2', text: 'Will' }, { id: 'c3', text: 'Cash', done: 1 }] });
+  await app.call('POST', `/api/tasks/${id}/check`, { item: 'c1', done: 0 });
+  assert.equal(app.task(id).details.checklist[0].done, undefined);
+  assert.equal((await app.call('POST', `/api/tasks/${id}/check`, { item: 'c9', done: 1 })).status, 404);
+  const other = await newTask(app, { title: 'Not shared', details: { checklist: [{ id: 'c1', text: 'x' }] } });
+  assert.equal((await app.call('POST', `/api/tasks/${other}/check`, { item: 'c1', done: 1 }, 2)).status, 404);
+});
