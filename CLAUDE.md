@@ -45,6 +45,8 @@ npx wrangler dev --test-scheduled           # http://localhost:8787, local test 
 Almost everything is a row in **tasks**; each done/skip is a row in **task_log**.
 - `kind`: task, habit ("Routine" on screen), med, home, birthday, pdate (important date), catchup, credit, meal, show.
 - `details` is JSON whose fields depend on the kind. New per-kind fields go there: no migration needed.
+- An everyday task can carry a checklist: `details.checklist = [{ id: 'c1', text, group?, done? }]` (`TK.parseChecklist`).
+  A tick goes through `POST /api/tasks/:id/check` (changes that one item only); the words are edited as text and saved with Save.
 - `task_log.occ` says *which* occurrence: `2026-12-22`, or `2026-12-22 08:00` if the task has times. Build it with
   `TK.occKey`. A timed task logged under the bare date counts as not done. Catch-up talks always include a time.
 - Not tasks: people, person_dates, gifts, trips, documents, events (wiped and re-sent by each calendar sync),

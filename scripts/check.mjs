@@ -38,6 +38,7 @@ await add('POST', '/api/home/tasks', { name: 'Furnace filter', room: 'Basement',
 await add('PUT', `/api/meals/${day(1)}`, { kind: 'cook', title: 'Tacos' });
 await add('POST', '/api/trips', { name: 'Test trip', start_date: day(20), end_date: day(24) });
 await add('POST', '/api/documents', { name: 'Passport', expires_on: day(60) });
+const ckTask = await add('POST', '/api/tasks', { kind: 'task', title: 'Checklist task', details: { checklist: [{ id: 'c1', text: 'Passports', group: 'Safe' }, { id: 'c2', text: 'Will' }] } });
 await add('POST', '/api/events/sync', { events: [{ title: 'Dentist', start: `${day(1)}T18:00:00Z`, end: `${day(1)}T19:00:00Z` }] });
 app.db.prepare("INSERT INTO rw_cards (id, owner, data) VALUES ('c1', 1, ?)").run(JSON.stringify({ name: 'Gold', fee: 95, currency: 'MR', benefits: [{ id: 'b1', kind: 'credit', name: 'Dining', amount: 10, period: 'monthly' }], hidden: [], certs: [] }));
 app.db.prepare("INSERT INTO tasks (user_id, shared, kind, title, details, remind_to, created_at) VALUES (1, 1, 'show', 'Test Show', ?, 0, ?)").run(JSON.stringify({ tvmaze: 1, checked_at: new Date().toISOString(), next: { date: day(0), season: 1, number: 2 } }), new Date().toISOString());
@@ -96,6 +97,12 @@ try {
     await js(`document.querySelector('#app [data-act="${act}"]').click()`); await pause(120);
     await check(`${v} › ${act}`, 10, '#sheet[open]'); await js("document.getElementById('sheet').close()"); await pause(40);
   }
+  // A checklist inside a task: one tick is saved at once
+  await js("location.hash = '#all/tasks'"); await pause(120);
+  await js("[...document.querySelectorAll('#app [data-act=edit]')].find((b) => b.textContent.includes('Checklist task'))?.click()"); await pause(120);
+  await js("document.querySelector('#sheet [data-ck=c1]')?.click()"); await pause(300);
+  if (!app.task(ckTask.id).details.checklist[0].done) problems.push('the tick was not saved');
+  await check('Task › checklist', 10, '#sheet[open]'); await js("document.getElementById('sheet').close()"); await pause(40);
   for (const k of ['task', 'home', 'habit', 'med', 'person', 'credit', 'meal', 'trip', 'show']) {
     await js("location.hash = '#today'"); await js("document.querySelector('#capture button').click()"); await pause(80);
     await js(`document.querySelector('[data-add=${k}]').click()`); await pause(100); await check(`Add › ${k}`, 10, '#sheet[open]'); await js("document.getElementById('sheet').close()"); await pause(40);

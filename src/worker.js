@@ -794,7 +794,7 @@ async function handleApi(req, env, url, ctx, uid) {
       date: data.kind === 'task' && 'date' in data ? data.date : data.date || localParts(new Date(), env.TZ || 'America/Chicago').date });
     return json(taskOut(row), 201);
   }
-  if ((m = /^\/api\/tasks\/(\d+)(\/log|\/snooze)?$/.exec(path)) && !(await owns(env, 'tasks', +m[1], uid))) return notYours();
+  if ((m = /^\/api\/tasks\/(\d+)(\/log|\/snooze|\/check)?$/.exec(path)) && !(await owns(env, 'tasks', +m[1], uid))) return notYours();
   if ((m = /^\/api\/tasks\/(\d+)$/.exec(path))) {
     if (method === 'PATCH') {
       const before = await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(+m[1]).first();
@@ -833,6 +833,18 @@ async function handleApi(req, env, url, ctx, uid) {
       .bind(+m[1], occ, status, body.amount == null ? null : +body.amount || 0, nowIso(), uid).run();
     await env.DB.prepare('UPDATE tasks SET snooze_until = NULL WHERE id = ?').bind(+m[1]).run();
     if (pid) await afterTalk(env, uid, pid);
+    return json({ ok: true });
+  }
+  // Tick or untick one checklist item. Only that item changes, so two people ticking at once don't undo each other.
+  if ((m = /^\/api\/tasks\/(\d+)\/check$/.exec(path)) && method === 'POST') {
+    const row = await env.DB.prepare('SELECT details FROM tasks WHERE id = ?').bind(+m[1]).first();
+    const d = readJson(row && row.details) || {};
+    const id = String((body && body.item) || ''), i = Array.isArray(d.checklist) ? d.checklist.findIndex((c) => c && c.id === id) : -1;
+    if (i < 0) return json({ error: 'That item is no longer on the list.' }, 404);
+    const at = `$.checklist[${i}]`;
+    await env.DB.prepare(body.done
+      ? `UPDATE tasks SET details = json_set(details, '${at}.done', 1) WHERE id = ? AND json_extract(details, '${at}.id') = ?`
+      : `UPDATE tasks SET details = json_remove(details, '${at}.done') WHERE id = ? AND json_extract(details, '${at}.id') = ?`).bind(+m[1], id).run();
     return json({ ok: true });
   }
   if ((m = /^\/api\/tasks\/(\d+)\/snooze$/.exec(path)) && method === 'POST') {

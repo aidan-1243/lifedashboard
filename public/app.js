@@ -81,8 +81,8 @@ import * as TK from './tasks.js';
   const okToClose = () => !sheetDirty() || confirm('Discard your changes?');
   sheet.tabIndex = -1;
   // Typing marks the sheet unsaved (gift ideas / dates save instantly, so they don't count)
-  sheet.addEventListener('input', (e) => { if (!e.target.closest('#p-extras, .med-earlier') && e.target.type !== 'search') sheet.dataset.dirty = '1'; });
-  sheet.addEventListener('change', (e) => { if (!e.target.closest('#p-extras, .med-earlier') && e.target.type !== 'search' && e.target.type !== 'file') sheet.dataset.dirty = '1'; });
+  sheet.addEventListener('input', (e) => { if (!e.target.closest('#p-extras, .med-earlier') && !e.target.matches('[data-ck]') && e.target.type !== 'search') sheet.dataset.dirty = '1'; });
+  sheet.addEventListener('change', (e) => { if (!e.target.closest('#p-extras, .med-earlier') && !e.target.matches('[data-ck]') && e.target.type !== 'search' && e.target.type !== 'file') sheet.dataset.dirty = '1'; });
   sheet.addEventListener('close', () => { placeToast(); sheet.dataset.dirty = ''; if (!sheet.open) unlockPage(); }); // (fires late: another sheet may already be open)
   // Cancel / Close / × buttons: confirm before throwing away typing
   sheet.addEventListener('click', (e) => {
@@ -327,6 +327,8 @@ import * as TK from './tasks.js';
       else if (hasTime(it.due_at)) parts.push(esc(fmtTime(it.due_at))); // the row's left column already shows the day
     }
     if (NAG_SHORT[it.nag]) parts.push(NAG_SHORT[it.nag]);
+    const cl = it.task && TK.checklistCount((it.task.details || {}).checklist);
+    if (cl && cl.total) parts.push(`${cl.done} of ${cl.total} checked`);
     if (it.repeat && it.task) { parts.push(esc(TK.describeRepeat(it.task).toLowerCase())); const s = streakOf(it.task).current; if (s) parts.push(`${s} 🔥`); }
     if (it.source === 'wayfare') parts.push('Wayfare');
     const trip = it.trip_id && (data.trips || []).find((tr) => tr.id === it.trip_id);
@@ -803,6 +805,45 @@ import * as TK from './tasks.js';
       status === 'undo' ? null : async () => { await api(`/api/tasks/${t.id}/log`, { body: { occ: occ.key, status: 'undo' } }); await refresh(); });
   }
 
+  // A checklist inside an everyday task (details.checklist). Ticks save at once, one item at a time;
+  // the words are edited as text and saved with Save.
+  function checklistBlock(list) {
+    const items = Array.isArray(list) ? list : [];
+    const c = TK.checklistCount(items);
+    let group = null;
+    const rows = items.map((it) => {
+      const head = (it.group || null) === group ? '' : ((group = it.group || null), group ? `<div class="tk-row tk-ckgroup">${esc(group)}</div>` : '');
+      return `${head}<label class="tk-row tk-ck"><input type="checkbox" data-ck="${esc(it.id)}"${it.done ? ' checked' : ''}><span>${esc(it.text)}</span></label>`;
+    }).join('');
+    return `<div class="lbl">Checklist${items.length ? ` <span class="tk-cknum" data-cknum>${c.done} of ${c.total}</span>` : ''}</div>
+      <div class="tk-group">${rows}
+        <button type="button" class="tk-row tk-link" data-ckedit aria-expanded="false"><span class="meta">${items.length ? 'Edit the list' : 'Add a checklist'}</span><span class="meta">›</span></button>
+        <div class="tk-ckbox" hidden><textarea name="checklist" rows="10" maxlength="12000" placeholder="Passports&#10;Birth certificates" aria-label="Checklist items">${esc(TK.checklistText(items))}</textarea>
+          <p class="hint tk-hint">One item per line. End a line with a colon to start a group, like “Safe:”. Tap Save to keep changes.</p></div>
+      </div>`;
+  }
+  function bindChecklist(form, t, details) {
+    const count = () => { const c = TK.checklistCount(details.checklist), n = form.querySelector('[data-cknum]'); if (n) n.textContent = `${c.done} of ${c.total}`; };
+    form.querySelectorAll('[data-ck]').forEach((box) => { box.onchange = async () => {
+      const it = (details.checklist || []).find((c) => c.id === box.dataset.ck);
+      if (!it || !t.id) return;
+      const on = box.checked;
+      try {
+        await api(`/api/tasks/${t.id}/check`, { body: { item: it.id, done: on ? 1 : 0 } });
+        if (on) it.done = 1; else delete it.done;
+        count(); await refresh();
+      } catch (err) { box.checked = !on; toast(err.message); }
+    }; });
+    const edit = form.querySelector('[data-ckedit]');
+    if (edit) edit.onclick = () => { const box = form.querySelector('.tk-ckbox'); box.hidden = !box.hidden; edit.setAttribute('aria-expanded', String(!box.hidden)); };
+    form.dataset.ckBefore = form.checklist ? form.checklist.value : '';
+  }
+  // What Save sends: the latest ticks (the other person may have ticked some since this opened), with any edited words
+  function checklistToSave(form, t, details) {
+    const latest = (t.id && ((taskById(t.id) || {}).details || {}).checklist) || details.checklist || [];
+    const list = !form.checklist || form.checklist.value === form.dataset.ckBefore ? latest : TK.parseChecklist(form.checklist.value, latest);
+    return list.length ? list : undefined;
+  }
   function openTask(t0, { occ: forcedOcc = null } = {}) {
     const isNew = !t0.id;
     const t = { kind: 'task', repeat: 'never', nag: 0, nag_mode: 'hourly', date: todayYmd(), time: null, details: {}, ...t0 };
@@ -868,7 +909,7 @@ import * as TK from './tasks.js';
         ${(data.trips || []).length || details.trip_id ? `<label class="tk-row"><span>Trip</span><select name="trip_id">${opt([['', 'None'], ...(data.trips || []).map((tr) => [tr.id, tr.name])], details.trip_id || '')}</select></label>` : ''}
         ${sw('top3', !!details.top3, 'Top 3 today')}` : ''}
       </div>
-      `}${isPeople ? '' : `<div class="lbl">Schedule</div>
+      `}${t.kind === 'task' ? checklistBlock(details.checklist) : ''}${isPeople ? '' : `<div class="lbl">Schedule</div>
       <div class="tk-group">
         ${sw('has_date', !!t.date, `${kindMark('calendar')} Date`)}
         <label class="tk-row tk-sub" data-tkshow="date"><span data-onlabel>${(t.repeat || 'never') === 'never' ? 'On' : 'Starts'}</span><input type="date" name="date" value="${esc(t.date || todayYmd())}"></label>
@@ -921,6 +962,7 @@ import * as TK from './tasks.js';
     form.addEventListener('change', (e) => { if (['has_date', 'has_time', 'repeat', 'nag', 'nag_mode'].includes(e.target.name)) show();
       if (e.target.name === 'remind_to' && e.target.value !== '' && form.shared) form.shared.checked = true; }); // they can only be reminded of what they can see
     show();
+    if (t.kind === 'task') bindChecklist(form, t, details);
     if (t.kind === 'catchup' && person) bindEarlier(form, person, () => sheet.close());
     // Earlier dose: the last 7 days that had a dose scheduled, then that day's dose times
     const earlyBtn = form.querySelector('[data-med-earlier]');
@@ -989,7 +1031,7 @@ import * as TK from './tasks.js';
       const hasDate = !!form.has_date.checked, repeat = hasDate ? f.get('repeat') : 'never';
       if (t.kind === 'med' && (!hasDate || (repeat !== 'custom' && !form.has_time.checked))) { toast('Medications need a date and a time'); return; }
       const body = { kind: t.kind, title: f.get('title').trim(), details: { ...details, notes: f.get('notes').trim() || undefined, ...(f.has('dose') ? { dose: f.get('dose').trim() || undefined } : {}), ...(f.has('nag_until') ? { nag_until: f.get('nag_until') || undefined } : {}),
-        ...(t.kind === 'task' ? { area: f.get('area') || undefined, person_id: +f.get('person_id') || undefined, trip_id: f.has('trip_id') ? +f.get('trip_id') || undefined : details.trip_id, top3: form.top3.checked ? 1 : undefined } : {}) },
+        ...(t.kind === 'task' ? { checklist: checklistToSave(form, t, details), area: f.get('area') || undefined, person_id: +f.get('person_id') || undefined, trip_id: f.has('trip_id') ? +f.get('trip_id') || undefined : details.trip_id, top3: form.top3.checked ? 1 : undefined } : {}) },
         date: hasDate ? f.get('date') : null, time: hasDate && form.has_time.checked && repeat !== 'custom' ? f.get('time') : null, repeat, custom: null,
         nag: form.nag.checked ? 1 : 0, nag_mode: f.get('nag_mode'), nag_time: f.get('nag_time'), nag_dow: +f.get('nag_dow') };
       if (f.has('remind_to')) body.remind_to = f.get('remind_to') === '' ? null : +f.get('remind_to');

@@ -1205,3 +1205,11 @@ button.lix-back { padding: 0; background: none; min-height: 44px; font-size: 17p
 
 /* iPhone › Settings › Accessibility › Reduce Motion */
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+/* Checklist inside a task */
+.tk-ck { justify-content: flex-start; cursor: pointer; }
+.tk-ck input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--fg); }
+.tk-ck input:checked + span { color: var(--muted); text-decoration: line-through; }
+.tk-ckgroup { min-height: 34px; font-size: 13px; font-weight: 600; color: var(--muted); background: var(--soft); }
+.tk-ckbox { padding: 10px 14px 0; border-top: 1px solid var(--line); }
+.tk-ckbox textarea { width: 100%; box-sizing: border-box; border: 0; background: var(--soft); border-radius: 10px; padding: 10px; font: inherit; font-size: 15px; color: var(--fg); resize: vertical; }
+.tk-cknum { font-weight: 400; color: var(--muted); margin-left: 6px; }

@@ -2,7 +2,7 @@
 // Checks the day/time keys check-offs are saved under: the source of this month's "logged on the wrong day" bugs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { occurrencesOn, occKey, isDueOn, streak, todoOcc } from '../public/tasks.js';
+import { occurrencesOn, occKey, isDueOn, streak, todoOcc, parseChecklist, checklistText } from '../public/tasks.js';
 import { slotsOn } from '../public/meds.js';
 import { openCredits } from '../public/rewards.js';
 
@@ -79,4 +79,13 @@ test('a 4-year credit comes back 4 years after it was used, not in January', () 
   const card = { id: 'c', owner: 1, name: 'Card', benefits: [{ id: 'b', kind: 'credit', name: 'Global Entry', amount: 120, period: '4yr' }] };
   const left = (today) => openCredits({ cards: [card], logs: [{ id: 'l', card_id: 'c', benefit_id: 'b', year: 2026, period: '2026', kind: 'use', amount: 120, date: '2026-03-10' }], points: {}, config: {}, today }).length;
   assert.deepEqual(['2026-12-31', '2027-01-01', '2030-03-09', '2030-03-10'].map(left), [0, 0, 0, 1]);
+});
+
+test('editing a checklist\'s words keeps the ticks of items that stayed the same', () => {
+  const list = parseChecklist('Safe:\nPassports\n- Will\n\nShred:\nOld statements');
+  assert.deepEqual(list, [{ id: 'c1', text: 'Passports', group: 'Safe' }, { id: 'c2', text: 'Will', group: 'Safe' }, { id: 'c3', text: 'Old statements', group: 'Shred' }]);
+  list[0].done = 1; list[2].done = 1;
+  assert.equal(checklistText(list), 'Safe:\nPassports\nWill\n\nShred:\nOld statements');
+  const edited = parseChecklist('Safe:\nPassports\nWill and power of attorney\n\nShred:\nOld statements\nPaid bills', list);
+  assert.deepEqual(edited.map((c) => [c.id, c.text, !!c.done]), [['c1', 'Passports', true], ['c4', 'Will and power of attorney', false], ['c3', 'Old statements', true], ['c5', 'Paid bills', false]]);
 });
